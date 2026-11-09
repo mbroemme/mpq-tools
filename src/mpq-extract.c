@@ -20,15 +20,15 @@
  *  $Id: mpq-extract.c,v 1.18 2004/02/12 00:39:17 mbroemme Exp $
  */
 
-/* mpq-tools configuration includes. */
 #include "config.h"
-#include "mpq-cli.h"
 
+/* Request the Windows CRT rand_s declaration before the first system header. */
 #if defined(_WIN32) && !defined(_CRT_RAND_S)
 #define _CRT_RAND_S
 #endif
 
-/* generic includes. */
+#include "mpq-cli.h"
+
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -36,18 +36,22 @@
 #include <string.h>
 
 #ifdef _WIN32
+
+/* CRT descriptor operations and Win32 destination replacement. */
 #include <fcntl.h>
 #include <io.h>
 #include <sys/stat.h>
+
 #ifndef NOGDI
 #define NOGDI
 #endif
 #include <windows.h>
 #else
+
+/* POSIX descriptor close and temporary path removal. */
 #include <unistd.h>
 #endif
 
-/* libmpq includes. */
 #include <libmpq/mpq.h>
 
 #define EXTRACT_BUFFER_SIZE (64u * 1024u)
@@ -58,7 +62,6 @@
 #define TEMP_FILENAME_TEMPLATE ".mpq-extract-XXXXXX"
 #endif
 
-/* Generate a name until listfile support is available. */
 bool
 mpq_extract__file_name(uint32_t file_number, char *filename, size_t filename_size)
 {
@@ -66,6 +69,7 @@ mpq_extract__file_name(uint32_t file_number, char *filename, size_t filename_siz
     return result >= 0 && (size_t)result < filename_size;
 }
 
+/* Pass the failed call's errno by value before formatting can change it. */
 static void
 mpq_extract__output_error(
     const mpq_cli_context_s *context, const char *filename, const char *operation, int error
@@ -78,6 +82,7 @@ mpq_extract__output_error(
     );
 }
 
+/* Only discard paths acquired by this invocation through exclusive creation. */
 static void
 mpq_extract__discard_temp(const mpq_cli_context_s *context, const char *temp_name)
 {
@@ -93,6 +98,8 @@ mpq_extract__discard_temp(const mpq_cli_context_s *context, const char *temp_nam
 }
 
 #ifdef _WIN32
+
+/* Keep the temporary beside the destination and retry only on name collisions. */
 static int
 mpq_extract__create_temp(char *temp_name)
 {
@@ -119,6 +126,10 @@ mpq_extract__create_temp(char *temp_name)
 }
 #endif
 
+/*
+ * Open an exclusive temporary and transfer its descriptor to the returned FILE.
+ * If attachment fails, this helper reports the error and cleans up both resources.
+ */
 static FILE *
 mpq_extract__open_temp(const mpq_cli_context_s *context, char *temp_name, const char *filename)
 {
@@ -157,11 +168,14 @@ mpq_extract__open_temp(const mpq_cli_context_s *context, char *temp_name, const 
     return fp;
 }
 
+/* Replace the destination only after the stream and temporary output have closed. */
 static bool
 mpq_extract__publish(const mpq_cli_context_s *context, const char *temp_name, const char *filename)
 {
 #ifdef _WIN32
     if (!MoveFileExA(temp_name, filename, MOVEFILE_REPLACE_EXISTING)) {
+
+        /* Read the native error before any diagnostic calls. */
         DWORD error = GetLastError();
         mpq_cli__error_prefix(context);
         fprintf(
@@ -180,6 +194,7 @@ mpq_extract__publish(const mpq_cli_context_s *context, const char *temp_name, co
     return true;
 }
 
+/* Copy one stream in bounded chunks. The caller retains both handles and the buffer. */
 static bool
 mpq_extract__copy_stream(
     const mpq_cli_context_s *context, mpq_stream_s *stream, FILE *fp, const char *temp_name,
@@ -190,12 +205,16 @@ mpq_extract__copy_stream(
     libmpq__off_t total = 0;
     for (;;) {
         libmpq__off_t transferred = -1;
+
+        /* A failed read can report partial progress. Discard those bytes. */
         if (!mpq_cli__library_ok(
                 context, "read member stream",
                 libmpq__stream_read(stream, buffer, request, &transferred)
             )) {
             return false;
         }
+
+        /* A positive short read is valid. Require explicit EOF at the expected total. */
         if (transferred < 0 || transferred > request || transferred > size - total) {
             mpq_cli__error(context, "invalid member stream transfer count");
             return false;
@@ -218,7 +237,7 @@ mpq_extract__copy_stream(
     }
 }
 
-/* Extract one member to its generated filename. */
+/* Stream to an owned temporary so an incomplete extraction leaves the destination intact. */
 static bool
 mpq_extract__extract_file(
     const mpq_cli_context_s *context, mpq_archive_s *archive, uint8_t *buffer, bool quiet
@@ -254,6 +273,7 @@ mpq_extract__extract_file(
         }
     }
 
+    /* Close acquired handles on every path without replacing the first failure. */
     int32_t stream_close_status = libmpq__stream_close(stream);
     success = success && mpq_cli__library_ok(context, "close member stream", stream_close_status);
     if (fp == NULL) {
@@ -276,6 +296,7 @@ mpq_extract__extract_file(
     return success;
 }
 
+/* Borrow one open archive and reuse a single caller buffer for all selected members. */
 static bool
 mpq_extract__members(
     mpq_cli_context_s context, const mpq_cli_request_s *request, mpq_archive_s *archive,

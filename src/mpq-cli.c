@@ -52,6 +52,7 @@ mpq_cli__is_version(const char *token)
     return strcmp(token, "-v") == 0 || strcmp(token, "--version") == 0;
 }
 
+/* Accept only unsigned decimal syntax and check each digit before accumulation. */
 static bool
 mpq_cli__parse_index(const char *token, uint32_t *index)
 {
@@ -97,6 +98,7 @@ mpq_cli__usage_error(
     return MPQ_CLI_USAGE;
 }
 
+/* Parse a single command scope. The caller owns any index allocation, even on failure. */
 static enum mpq_cli_status
 mpq_cli__parse_command(
     const char *program, int argc, char *const argv[], int position, mpq_cli_request_s *parsed
@@ -135,10 +137,14 @@ mpq_cli__parse_command(
         }
 
         uint32_t index;
+
+        /* The opened archive's member count determines the valid range at execution time. */
         if (!mpq_cli__parse_index(value, &index)) {
             return mpq_cli__usage_error(program, command, "invalid index", value);
         }
         if (parsed->indexes == NULL) {
+
+            /* Each remaining token can contribute at most one index. */
             if ((uintmax_t)remaining <= SIZE_MAX / sizeof(*parsed->indexes)) {
                 parsed->indexes = malloc((size_t)remaining * sizeof(*parsed->indexes));
             }
@@ -153,6 +159,7 @@ mpq_cli__parse_command(
         parsed->indexes[parsed->index_count++] = index;
     }
 
+    /* Options never resume after the first operand. The marker makes every operand literal. */
     if (!literal_operands) {
         for (int i = position; i < argc; i++) {
             if (mpq_cli__is_option(argv[i])) {
@@ -221,6 +228,7 @@ mpq_cli__parse(const char *program, int argc, char *const argv[], mpq_cli_reques
         return mpq_cli__usage_error(program, MPQ_CLI_NO_COMMAND, "unknown command", argv[position]);
     }
 
+    /* Publish the parsed request only when command options and operands have been validated. */
     enum mpq_cli_status result = mpq_cli__parse_command(program, argc, argv, position + 1, &parsed);
     if (result == MPQ_CLI_SUCCESS) {
         *request = parsed;

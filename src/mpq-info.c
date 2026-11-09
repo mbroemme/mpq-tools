@@ -20,6 +20,7 @@
  */
 
 #include "config.h"
+
 #include "mpq-cli.h"
 
 #include <inttypes.h>
@@ -30,6 +31,7 @@
 
 #define NOTICE(...) printf(__VA_ARGS__);
 
+/* Collect and close before writing anything for this archive, including its separator. */
 static bool
 mpq_info__archive_info(const mpq_cli_context_s *context, size_t number, size_t count, bool separate)
 {
@@ -46,6 +48,7 @@ mpq_info__archive_info(const mpq_cli_context_s *context, size_t number, size_t c
         return false;
     }
 
+    /* The libmpq size getters add to the zero-initialized totals. */
     bool success =
         mpq_cli__library_ok(
             context, "obtain archive version", libmpq__archive_version(archive, &version)
@@ -86,6 +89,7 @@ mpq_info__archive_info(const mpq_cli_context_s *context, size_t number, size_t c
     return true;
 }
 
+/* Keep input ordinals and continue through failures while retaining a failed command status. */
 enum mpq_cli_status
 mpq_info__run(const char *program, const mpq_cli_request_s *request)
 {
@@ -162,6 +166,7 @@ mpq_info__list_member(
     return true;
 }
 
+/* Reuse the caller's archive handle for every selection, including repeated indexes. */
 static bool
 mpq_info__list_members(
     mpq_cli_context_s context, const mpq_cli_request_s *request, mpq_archive_s *archive,
@@ -234,6 +239,7 @@ mpq_list__run(const char *program, const mpq_cli_request_s *request)
         return MPQ_CLI_FAILURE;
     }
 
+    /* A full listing receives a totals row only after the archive closes successfully. */
     if (full) {
         NOTICE("------   ----------   ---------   -----   ---   ---   ---   --------\n");
         NOTICE(

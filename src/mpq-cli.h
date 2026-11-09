@@ -47,6 +47,7 @@ enum mpq_cli_status
     MPQ_CLI_USAGE = 2
 };
 
+/* Archive operands borrow argv storage. The index selection belongs to the request. */
 typedef struct mpq_cli_request
 {
     enum mpq_cli_command command;
@@ -59,6 +60,7 @@ typedef struct mpq_cli_request
     size_t index_count;
 } mpq_cli_request_s;
 
+/* Borrowed diagnostic context. A null index identifies an archive-level operation. */
 typedef struct mpq_cli_context
 {
     const char *program;
@@ -73,7 +75,10 @@ typedef enum mpq_cli_status (*mpq_cli_handler)(
 
 const char *mpq_cli__command_name(enum mpq_cli_command command);
 
-/* Parse into a fresh or cleared request. Archive paths borrow argv storage. */
+/*
+ * Parse into a fresh or cleared request. On failure the request remains empty.
+ * After use, clear a successful request before reusing it.
+ */
 enum mpq_cli_status
 mpq_cli__parse(const char *program, int argc, char *const argv[], mpq_cli_request_s *request);
 
@@ -81,11 +86,15 @@ void mpq_cli__clear(mpq_cli_request_s *request);
 
 void mpq_cli__error_prefix(const mpq_cli_context_s *context);
 void mpq_cli__error(const mpq_cli_context_s *context, const char *message);
+
+/* Report a failed libmpq call on stderr and return false. Zero status returns true. */
 bool mpq_cli__library_ok(const mpq_cli_context_s *context, const char *operation, int32_t status);
 
 enum mpq_cli_status mpq_info__run(const char *program, const mpq_cli_request_s *request);
 enum mpq_cli_status mpq_list__run(const char *program, const mpq_cli_request_s *request);
 enum mpq_cli_status mpq_extract__run(const char *program, const mpq_cli_request_s *request);
+
+/* Format the generated name shared by listing and extraction. Return false on truncation. */
 bool mpq_extract__file_name(uint32_t file_number, char *filename, size_t filename_size);
 
 #endif

@@ -16,12 +16,14 @@
  */
 
 #include "config.h"
+
 #include "mpq-cli.h"
 
 #include <stdio.h>
 
 #include <libmpq/mpq.h>
 
+/* Preserve a display name even when argv[0] is missing or ends at a path separator. */
 static const char *
 mpq_main__program_name(const char *path)
 {
@@ -146,6 +148,8 @@ main(int argc, char **argv)
     const char *program = mpq_main__program_name(argc > 0 ? argv[0] : NULL);
     mpq_cli_request_s request;
     enum mpq_cli_status result = mpq_cli__parse(program, argc, argv, &request);
+
+    /* Dispatch only after the entire invocation has passed syntax validation. */
     if (result == MPQ_CLI_SUCCESS) {
         if (request.action == MPQ_CLI_HELP) {
             if (request.command == MPQ_CLI_NO_COMMAND) {
@@ -159,6 +163,7 @@ main(int argc, char **argv)
             result = mpq_main__dispatch(program, &request);
         }
 
+        /* Report buffered output failures without masking an earlier command failure. */
         if (fflush(stdout) == EOF || ferror(stdout)) {
             if (result == MPQ_CLI_SUCCESS) {
                 fprintf(stderr, "%s: cannot write standard output\n", program);
