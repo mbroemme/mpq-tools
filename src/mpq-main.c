@@ -46,14 +46,14 @@ static void
 mpq_main__help(const char *program)
 {
     printf(
-        "Usage: %s [GLOBAL OPTIONS] COMMAND [COMMAND OPTIONS] [--] ARGUMENTS...\n"
+        "Usage: %s [OPTIONS] COMMAND\n"
         "\n"
         "Commands:\n"
         "  info             Display archive information\n"
         "  list             List archive members\n"
         "  extract          Extract archive members\n"
         "\n"
-        "Global options:\n"
+        "Options:\n"
         "  -h, --help       Display this help\n"
         "  -v, --version    Display version information\n"
         "  -q, --quiet      Suppress successful extraction notices\n"
@@ -70,37 +70,50 @@ mpq_main__command_help(const char *program, enum mpq_cli_command command)
     const char *name = mpq_cli__command_name(command);
     if (command == MPQ_CLI_INFO) {
         printf(
-            "Usage: %s info [--] ARCHIVE [ARCHIVE ...]\n"
-            "Display information for each archive in operand order.\n",
+            "Usage: %s [OPTIONS] info [--] ARCHIVE [ARCHIVE...]\n"
+            "\n"
+            "Display information about one or more MPQ archives in operand order.\n"
+            "\n"
+            "Options:\n"
+            "  -h, --help       Display this help\n",
             program
         );
     } else {
         printf(
-            "Usage: %s %s [-i INDEX | --index INDEX | --index=INDEX]... [--] ARCHIVE\n"
-            "%s all members by default.\n",
+            "Usage: %s [OPTIONS] %s [-i INDEX]... [--] ARCHIVE\n"
+            "\n"
+            "%s all members or selected members of an MPQ archive.\n"
+            "\n"
+            "Options:\n"
+            "  -h, --help          Display this help\n"
+            "  -i, --index INDEX   Select a zero-based member index (repeatable)\n",
             program, name, command == MPQ_CLI_LIST ? "List" : "Extract"
         );
     }
 
     printf(
         "\n"
-        "  -h, --help       Display this help when used alone after the command\n"
-        "      --           Treat all following tokens as archive paths\n"
+        "Place global options before the command and command options before operands.\n"
+        "Use -h or --help alone after the command.\n"
+        "Use -- after the command and before operands to end option parsing.\n"
     );
     if (command != MPQ_CLI_INFO) {
         printf(
-            "  -i, --index INDEX\n"
-            "                   Select a zero-based member index. Repeat to select\n"
-            "                   multiple indexes in the given order.\n"
+            "Use --index INDEX or --index=INDEX as alternatives to -i INDEX.\n"
+            "Indexes are processed in request order. Omit indexes to use all members.\n"
             "\n"
-            "Example: %s %s -i 0 --index=7 archive.mpq\n",
-            program, name
+            "Examples:\n"
+            "  %s %s archive.mpq\n"
+            "  %s %s -i 0 -i 7 archive.mpq\n",
+            program, name, program, name
         );
     } else {
         printf(
             "\n"
-            "Example: %s info first.mpq second.mpq\n",
-            program
+            "Examples:\n"
+            "  %s info archive.mpq\n"
+            "  %s info base.mpq expansion.mpq\n",
+            program, program
         );
     }
 }

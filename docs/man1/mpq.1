@@ -1,4 +1,4 @@
-.\" Copyright (c) 2003-2008 Maik Broemme <mbroemme@plusserver.de>
+.\" Copyright (c) 2003-2008 Maik Broemme <mbroemme@libmpq.org>
 .\"
 .\" This is free documentation; you can redistribute it and/or
 .\" modify it under the terms of the GNU General Public License as
@@ -24,26 +24,39 @@
 mpq \- inspect MoPaQ archives and extract their members
 .SH SYNOPSIS
 .B mpq
-.RI [ "GLOBAL OPTIONS" "] info [\-\-] " "ARCHIVE" " [" "ARCHIVE ..." ]
+.RI [ OPTIONS "] " COMMAND
 .br
 .B mpq
-.RI [ "GLOBAL OPTIONS" "] list [\-i " "INDEX" " ...] [\-\-] " "ARCHIVE"
+.RI [ OPTIONS "] info [\-\-] " ARCHIVE " [" ARCHIVE... ]
 .br
 .B mpq
-.RI [ "GLOBAL OPTIONS" "] extract [\-i " "INDEX" " ...] [\-\-] " "ARCHIVE"
+.RI [ OPTIONS "] list [\-i " INDEX "]... [\-\-] " ARCHIVE
 .br
 .B mpq
-.BR \-h ", " \-\-help ", " \-v ", " \-\-version
+.RI [ OPTIONS "] extract [\-i " INDEX "]... [\-\-] " ARCHIVE
+.br
+.B mpq
+.BR \-h " | " \-\-help
+.br
+.B mpq
+.BR \-v " | " \-\-version
 .SH DESCRIPTION
+Requested data, help, and version information go to standard output.
+Errors and verbose diagnostics go to standard error.
+.SH COMMANDS
+.TP
 .B mpq info
-displays archive information for one or more archives in operand order.
-It continues after an individual archive fails.
-.PP
+Display information for one or more archives in operand order.
+Continue after individual failures.
+Failed operands produce an error on standard error.
+Successful blocks retain their original operand numbers on standard output.
+.TP
 .B mpq list
-lists members of one archive.
+List members of one archive. Stop at the first operational failure.
+.TP
 .B mpq extract
-extracts members of one archive to the current directory.
-Both stop at the first operation failure.
+Extract members of one archive to the current directory.
+Stop at the first operational failure. Earlier published files remain in place.
 .SH GLOBAL OPTIONS
 Global options precede the command.
 .TP
@@ -54,11 +67,13 @@ Display global help. Use as a standalone request.
 Display the mpq-tools and libmpq versions. Use as a standalone request.
 .TP
 .BR \-q ", " \-\-quiet
-Suppress successful extraction notices. Requested data and errors remain visible.
+Suppress only successful extraction notices. Requested data, errors, help,
+and version information remain visible.
 .TP
 .B \-\-verbose
 Report operation and selection details on standard error.
 Quiet and verbose are mutually exclusive.
+Either flag can be repeated.
 .SH COMMAND OPTIONS
 Place command options before the first archive operand.
 .TP
@@ -70,51 +85,74 @@ Display command help. Use as the sole token after the command.
 .BI "\-\-index " INDEX
 .TQ
 .BI \-\-index= INDEX
-Select a zero-based member index for list or extract.
+Select a member of
+.B list
+or
+.B extract
+by its displayed unsigned 32-bit decimal index, starting at 0 for the first member.
 Repeat the option to process members in the given order, including duplicates.
 Omit indexes to process all members in archive order.
+Indexes refer to the opened archive and may change if it is modified or rebuilt.
 .TP
 .B \-\-
 Treat subsequent tokens as literal archive operands.
 This marker is recognized in command scope before the first archive operand.
+A lone
+.B \-
+is a literal archive pathname.
 .SH EXTRACTION
-Generated output names begin at
+Output names are generated from member indexes in the current working
+directory, starting with
 .BR file000000.xxx .
-Members stream through temporary files in the destination directory.
-A completed member replaces an existing file with the same generated name.
-Failures before publication preserve any existing destination.
-Earlier published members remain after a later member fails.
+Each member streams into an exclusively created temporary file.
+Publication occurs after successful decoding and closure of the stream and
+output file. It replaces an existing file with the same generated name.
+A failure before publication preserves that destination.
 .PP
-Ordinary extraction uses applicable libmpq sector integrity checks during
-streaming. It does not perform an additional whole-member CRC32 or MD5
-verification pass.
+The directory must permit temporary file creation and publication.
+Replacement may require disk space for both old and new content.
+On POSIX, the published file inherits the temporary file's restrictive
+mode, normally 0600. The previous inode and metadata may be replaced.
+Temporary-file cleanup failures are reported. Abnormal termination can
+leave temporary files behind.
+.PP
+Extraction uses libmpq's public streaming interface in a single pass with
+applicable sector integrity checks. Ordinary streaming does not
+automatically validate logical whole-file CRC32 or MD5 attributes.
+The CLI provides no explicit integrity or signature verification.
 .SH EXIT STATUS
 .TP
 .B 0
-Success.
+All requested work succeeded, including delivery of requested help or
+version output.
 .TP
 .B 1
-An operation or resource failed.
+An operation, resource, or required output failed, including an
+out-of-range member index.
 .TP
 .B 2
-Invalid invocation.
+Invalid invocation, including a malformed member index.
 .SH EXAMPLES
 .nf
 mpq info archive.mpq
 mpq list archive.mpq
 mpq extract \-i 0 \-i 2 archive.mpq
 .fi
-.SH MIGRATION
-Use
-.B mpq info
-in place of
-.BR mpq-info ,
-and
-.B mpq list
-or
-.B mpq extract
-in place of
-.B mpq-extract
-with its respective operation switch.
-Subtract one from each legacy member number and pass it with
-.BR \-i .
+.SH AUTHOR
+The mpq-tools project is maintained by
+.B Maik Broemme <mbroemme@libmpq.org>.
+.SH REPORTING BUGS
+Report bugs to <https://github.com/mbroemme/mpq-tools/issues>
+.SH COPYRIGHT
+Copyright 2003-2026 Maik Broemme <mbroemme@libmpq.org>.
+.PP
+mpq-tools is free software, licensed under the GNU General Public License,
+version 2 or later.
+.PP
+This manual is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE.
+.PP
+See the COPYING file distributed with mpq-tools for the authoritative
+license reference. The GNU license text is available at
+<https://www.gnu.org/licenses/>.

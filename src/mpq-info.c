@@ -1,8 +1,8 @@
 /*
  *  mpq-info.c -- archive information and member listing.
  *
- *  Copyright (c) 2003-2007 Maik Broemme <mbroemme@plusserver.de>
- *  Member listing copyright (c) 2003-2008 Maik Broemme <mbroemme@plusserver.de>
+ *  Copyright (c) 2003-2007 Maik Broemme <mbroemme@libmpq.org>
+ *  Member listing copyright (c) 2003-2008 Maik Broemme <mbroemme@libmpq.org>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
