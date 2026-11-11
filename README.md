@@ -124,7 +124,7 @@ Native MSVC runtime qualification is pending.
 ```text
 mpq [OPTIONS] COMMAND
 mpq [OPTIONS] info [--] ARCHIVE [ARCHIVE...]
-mpq [OPTIONS] list [-i INDEX]... [--] ARCHIVE
+mpq [OPTIONS] list [-i INDEX]... [--listfile PATH]... [--] ARCHIVE
 mpq [OPTIONS] extract [-i INDEX]... [--] ARCHIVE
 mpq -h | --help
 mpq -v | --version
@@ -163,6 +163,22 @@ the members shown, counting repeated selections each time. Savings is
 `100 * (1 - packed / unpacked)`, calculated from total bytes for aggregates.
 Savings is negative when packed size exceeds unpacked size and is `N/A`
 when unpacked size is zero.
+
+For `mpq list`, repeat `--listfile PATH` or `--listfile=PATH` before the
+archive operand to resolve candidates from explicit external files. Use
+one filename per line, separated by CR, LF or CRLF. The final line may
+omit a delimiter. Empty lines are ignored, and an initial UTF-8 BOM is
+removed. UTF-16 BOMs and embedded NUL bytes are rejected. All other
+filename bytes, including whitespace, case, slashes and semicolons, are
+preserved. Missing candidates are normal. An unreadable or invalid
+requested listfile fails the operation before listing output.
+
+The `Name` field shows the first resolved candidate for each member in
+listfile and line order, or `-` when unresolved. A candidate may differ
+from the original archive filename. Display escapes control and
+non-ASCII bytes as `\xHH`, doubles literal backslashes, and displays a
+literal single hyphen as `\x2D`. The `Filename` field still shows the
+generated extraction filename. Extraction continues to use that name.
 
 ### Examples
 

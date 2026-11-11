@@ -98,7 +98,41 @@ mpq_cli__usage_error(
     return MPQ_CLI_USAGE;
 }
 
-/* Parse a single command scope. The caller owns any index allocation, even on failure. */
+/* The next token is a path value unless it is the end-of-options marker. */
+static enum mpq_cli_status
+mpq_cli__parse_listfile(
+    const char *program, int argc, char *const argv[], int *position, mpq_cli_request_s *parsed
+)
+{
+    const char *token = argv[*position];
+    int remaining = argc - *position;
+    const char *path = token + sizeof("--listfile") - 1;
+    if (*path == '\0') {
+        if (remaining == 1 || strcmp(argv[*position + 1], "--") == 0) {
+            return mpq_cli__usage_error(program, parsed->command, "option requires a path", token);
+        }
+        ++*position;
+        path = argv[*position];
+    } else {
+        path++;
+    }
+    if (*path == '\0') {
+        return mpq_cli__usage_error(program, parsed->command, "empty listfile path", token);
+    }
+    if (parsed->listfiles == NULL) {
+        if ((uintmax_t)remaining <= SIZE_MAX / sizeof(*parsed->listfiles)) {
+            parsed->listfiles = malloc((size_t)remaining * sizeof(*parsed->listfiles));
+        }
+        if (parsed->listfiles == NULL) {
+            fprintf(stderr, "%s list: cannot allocate listfile paths\n", program);
+            return MPQ_CLI_FAILURE;
+        }
+    }
+    parsed->listfiles[parsed->listfile_count++] = path;
+    return MPQ_CLI_SUCCESS;
+}
+
+/* Parse a single command scope. The caller owns both vectors, even on failure. */
 static enum mpq_cli_status
 mpq_cli__parse_command(
     const char *program, int argc, char *const argv[], int position, mpq_cli_request_s *parsed
@@ -120,6 +154,16 @@ mpq_cli__parse_command(
         }
         if (mpq_cli__is_help(token)) {
             return mpq_cli__usage_error(program, command, "help must stand alone", token);
+        }
+        if (command == MPQ_CLI_LIST &&
+            (strcmp(token, "--listfile") == 0 ||
+             strncmp(token, "--listfile=", sizeof("--listfile=") - 1) == 0)) {
+            enum mpq_cli_status status =
+                mpq_cli__parse_listfile(program, argc, argv, &position, parsed);
+            if (status != MPQ_CLI_SUCCESS) {
+                return status;
+            }
+            continue;
         }
 
         int remaining = argc - position;
@@ -242,6 +286,7 @@ void
 mpq_cli__clear(mpq_cli_request_s *request)
 {
     free(request->indexes);
+    free(request->listfiles);
     *request = (mpq_cli_request_s){ 0 };
 }
 

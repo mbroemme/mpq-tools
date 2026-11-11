@@ -25,4 +25,6 @@ mpq_SOURCES = \
 	mpq-cli.c \
 	mpq-cli.h \
 	mpq-info.c \
+	mpq-listfile.c \
+	mpq-listfile.h \
 	mpq-extract.c

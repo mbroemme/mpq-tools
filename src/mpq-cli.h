@@ -47,7 +47,7 @@ enum mpq_cli_status
     MPQ_CLI_USAGE = 2
 };
 
-/* Archive operands borrow argv storage. The index selection belongs to the request. */
+/* Paths borrow argv strings. The request owns the index and listfile vectors. */
 typedef struct mpq_cli_request
 {
     enum mpq_cli_command command;
@@ -58,6 +58,8 @@ typedef struct mpq_cli_request
     size_t archive_count;
     uint32_t *indexes;
     size_t index_count;
+    const char **listfiles;
+    size_t listfile_count;
 } mpq_cli_request_s;
 
 /* Borrowed diagnostic context. A null index identifies an archive-level operation. */

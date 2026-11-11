@@ -82,15 +82,21 @@ mpq_main__command_help(const char *program, enum mpq_cli_command command)
         );
     } else {
         printf(
-            "Usage: %s [OPTIONS] %s [-i INDEX]... [--] ARCHIVE\n"
+            "Usage: %s [OPTIONS] %s [-i INDEX]...%s [--] ARCHIVE\n"
             "\n"
             "%s all members or selected members of an MPQ archive.\n"
             "\n"
             "Options:\n"
             "  -h, --help          Display this help\n"
             "  -i, --index INDEX   Select a zero-based member index (repeatable)\n",
-            program, name, command == MPQ_CLI_LIST ? "List" : "Extract"
+            program, name, command == MPQ_CLI_LIST ? " [--listfile PATH]..." : "",
+            command == MPQ_CLI_LIST ? "List" : "Extract"
         );
+        if (command == MPQ_CLI_LIST) {
+            puts(
+                "      --listfile PATH  Resolve name candidates from an external list (repeatable)"
+            );
+        }
     }
 
     printf(
@@ -99,6 +105,9 @@ mpq_main__command_help(const char *program, enum mpq_cli_command command)
         "Use -h or --help alone after the command.\n"
         "Use -- after the command and before operands to end option parsing.\n"
     );
+    if (command == MPQ_CLI_LIST) {
+        puts("Use --listfile=PATH as an alternative to --listfile PATH.");
+    }
     if (command != MPQ_CLI_INFO) {
         printf(
             "Use --index INDEX or --index=INDEX as alternatives to -i INDEX.\n"

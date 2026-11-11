@@ -28,6 +28,8 @@
 
 #include <libmpq/mpq.h>
 
+#include "mpq-listfile.h"
+
 #define NOTICE(...) printf(__VA_ARGS__);
 
 /* Sign, up to 21 digits for a percentage, decimal places, percent and NUL. */
@@ -133,11 +135,35 @@ mpq_info__run(const char *program, const mpq_cli_request_s *request)
     return result;
 }
 
+/* Escape control and non-ASCII bytes without changing lookup bytes. */
+static void
+mpq_info__print_name(const char *name)
+{
+    if (name == NULL) {
+        puts("-");
+        return;
+    }
+    if (name[0] == '-' && name[1] == '\0') {
+        printf("\\x%02X\n", (unsigned int)'-');
+        return;
+    }
+    for (const unsigned char *byte = (const unsigned char *)name; *byte != 0; ++byte) {
+        if (*byte == '\\') {
+            fputs("\\\\", stdout);
+        } else if (*byte < 0x20 || *byte > 0x7e) {
+            printf("\\x%02X", (unsigned int)*byte);
+        } else {
+            putchar(*byte);
+        }
+    }
+    putchar('\n');
+}
+
 /* Collect and add a member before printing its row or detail block. */
 static bool
 mpq_info__list_member(
     const mpq_cli_context_s *context, mpq_archive_s *archive, uint32_t count, bool full,
-    bool separate, mpq_info_sizes_s *totals
+    bool separate, mpq_info_sizes_s *totals, const mpq_listfile_s *names
 )
 {
     mpq_info_sizes_s sizes;
@@ -188,8 +214,9 @@ mpq_info__list_member(
 
     if (full) {
         NOTICE(
-            "%10" PRIu32 " %12" PRId64 " %12" PRId64 " %12" PRId64 " %9s %4s %4s %4s  %s\n", index,
-            offset, sizes.packed, sizes.unpacked, savings, compressed, imploded, encrypted, filename
+            "%10" PRIu32 " %12" PRId64 " %12" PRId64 " %12" PRId64 " %9s %4s %4s %4s  %-18s  ",
+            index, offset, sizes.packed, sizes.unpacked, savings, compressed, imploded, encrypted,
+            filename
         );
     } else {
         if (separate) {
@@ -204,7 +231,9 @@ mpq_info__list_member(
         NOTICE("file imploded:\t\t\t%s\n", imploded);
         NOTICE("file encrypted:\t\t\t%s\n", encrypted);
         NOTICE("file name:\t\t\t%s\n", filename);
+        NOTICE("resolved name:\t\t\t");
     }
+    mpq_info__print_name(mpq_listfile__name(names, index));
     return true;
 }
 
@@ -212,14 +241,14 @@ mpq_info__list_member(
 static bool
 mpq_info__list_members(
     mpq_cli_context_s context, const mpq_cli_request_s *request, mpq_archive_s *archive,
-    uint32_t count, mpq_info_sizes_s *totals
+    uint32_t count, mpq_info_sizes_s *totals, const mpq_listfile_s *names
 )
 {
     bool full = request->index_count == 0;
     if (full) {
         NOTICE(
-            "%10s %12s %12s %12s %9s %4s %4s %4s  %s\n", "Index", "Offset (B)", "Packed (B)",
-            "Unpacked (B)", "Savings", "Cmp", "Imp", "Enc", "Filename"
+            "%10s %12s %12s %12s %9s %4s %4s %4s  %-18s  %s\n", "Index", "Offset (B)", "Packed (B)",
+            "Unpacked (B)", "Savings", "Cmp", "Imp", "Enc", "Filename", "Name"
         );
     }
 
@@ -237,7 +266,7 @@ mpq_info__list_members(
                 context.archive, index
             );
         }
-        if (!mpq_info__list_member(&context, archive, count, full, i != 0, totals)) {
+        if (!mpq_info__list_member(&context, archive, count, full, i != 0, totals, names)) {
             return false;
         }
     }
@@ -262,11 +291,18 @@ mpq_list__run(const char *program, const mpq_cli_request_s *request)
 
     uint32_t count;
     mpq_info_sizes_s totals = { 0 };
+    mpq_listfile_s *names = NULL;
+
+    /* Finish all explicit resource work before printing any listing output. */
     bool success =
         mpq_cli__library_ok(
             &context, "obtain archive member count", libmpq__archive_files(archive, &count)
         ) &&
-        mpq_info__list_members(context, request, archive, count, &totals);
+        mpq_listfile__load(
+            &names, &context, archive, count, request->listfiles, request->listfile_count
+        ) &&
+        mpq_info__list_members(context, request, archive, count, &totals, names);
+    mpq_listfile__free(names);
     int32_t close_status = libmpq__archive_close(archive);
     if (!success || !mpq_cli__library_ok(&context, "close archive", close_status)) {
         return MPQ_CLI_FAILURE;

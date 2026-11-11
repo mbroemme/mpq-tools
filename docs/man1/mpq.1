@@ -30,7 +30,7 @@ mpq \- inspect MoPaQ archives and extract their members
 .RI [ OPTIONS "] info [\-\-] " ARCHIVE " [" ARCHIVE... ]
 .br
 .B mpq
-.RI [ OPTIONS "] list [\-i " INDEX "]... [\-\-] " ARCHIVE
+.RI [ OPTIONS "] list [\-i " INDEX "]... [\-\-listfile " PATH "]... [\-\-] " ARCHIVE
 .br
 .B mpq
 .RI [ OPTIONS "] extract [\-i " INDEX "]... [\-\-] " ARCHIVE
@@ -101,12 +101,33 @@ Repeat the option to process members in the given order, including duplicates.
 Omit indexes to process all members in archive order.
 Indexes refer to the opened archive and may change if it is modified or rebuilt.
 .TP
+.BI "\-\-listfile " PATH
+.TQ
+.BI \-\-listfile= PATH
+Resolve filename candidates for
+.BR list .
+Repeat the option before the archive operand to read files in argument order.
+Missing candidates are normal. A requested file that cannot be read or parsed
+fails the operation before listing output.
+.TP
 .B \-\-
 Treat subsequent tokens as literal archive operands.
 This marker is recognized in command scope before the first archive operand.
 A lone
 .B \-
 is a literal archive pathname.
+.SH EXTERNAL LISTFILES
+Use one filename per line, separated by CR, LF or CRLF. The final line may
+omit a delimiter. Empty lines are ignored. An initial UTF-8 BOM is removed.
+UTF-16 BOMs and embedded NUL bytes are rejected. All other filename bytes,
+including whitespace, case, separators and semicolons, are preserved.
+.PP
+For each member, Name shows the first resolved candidate in listfile and line
+order. A candidate may differ from the original archive filename.
+Unresolved members show a hyphen. Control and non-ASCII bytes are shown
+as \exHH, literal backslashes are doubled, and a literal
+single hyphen is shown as \ex2D.
+Filename still shows the generated extraction filename.
 .SH SIZE AND SAVINGS
 Packed size measures stored member bytes, including applicable sector tables.
 Unpacked size measures logical member bytes.
