@@ -47,12 +47,19 @@ Errors and verbose diagnostics go to standard error.
 .TP
 .B mpq info
 Display information for one or more archives in operand order.
+Report the format version, start offset in the backing file, member count,
+and aggregate member sizes and savings.
 Continue after individual failures.
 Failed operands produce an error on standard error.
 Successful blocks retain their original operand numbers on standard output.
 .TP
 .B mpq list
-List members of one archive. Stop at the first operational failure.
+List members of one archive, showing their indexes, byte offsets relative
+to the archive start, packed and unpacked sizes, savings, stored compression,
+implode and encryption flags, and generated extraction filenames.
+After a successful listing, totals include each displayed member,
+counting repeated selections each time.
+Stop at the first operational failure.
 .TP
 .B mpq extract
 Extract members of one archive to the current directory.
@@ -100,6 +107,15 @@ This marker is recognized in command scope before the first archive operand.
 A lone
 .B \-
 is a literal archive pathname.
+.SH SIZE AND SAVINGS
+Packed size measures stored member bytes, including applicable sector tables.
+Unpacked size measures logical member bytes.
+Aggregate packed size excludes archive headers and archive-level tables.
+Savings is 100 times one minus the packed size divided by the unpacked size.
+Totals use aggregate byte counts.
+Savings is negative when packed size exceeds unpacked size and is
+.B N/A
+when unpacked size is zero.
 .SH EXTRACTION
 Output names are generated from member indexes in the current working
 directory, starting with

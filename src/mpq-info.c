@@ -24,19 +24,39 @@
 #include "mpq-cli.h"
 
 #include <inttypes.h>
-#include <math.h>
 #include <stdio.h>
 
 #include <libmpq/mpq.h>
 
 #define NOTICE(...) printf(__VA_ARGS__);
 
+/* Sign, up to 21 digits for a percentage, decimal places, percent and NUL. */
+#define SAVINGS_SIZE 32u
+
+typedef struct mpq_info_sizes
+{
+    libmpq__off_t packed;
+    libmpq__off_t unpacked;
+} mpq_info_sizes_s;
+
+/* Subtract validated nonnegative sizes before conversion to retain small differences. */
+static void
+mpq_info__savings(const mpq_info_sizes_s *sizes, char result[SAVINGS_SIZE])
+{
+    if (sizes->unpacked == 0) {
+        snprintf(result, SAVINGS_SIZE, "N/A");
+        return;
+    }
+
+    double savings = 100.0 * ((double)(sizes->unpacked - sizes->packed) / (double)sizes->unpacked);
+    snprintf(result, SAVINGS_SIZE, "%.2f%%", savings);
+}
+
 /* Collect and close before writing anything for this archive, including its separator. */
 static bool
 mpq_info__archive_info(const mpq_cli_context_s *context, size_t number, size_t count, bool separate)
 {
-    libmpq__off_t size_packed = 0;
-    libmpq__off_t size_unpacked = 0;
+    mpq_info_sizes_s sizes = { 0 };
     libmpq__off_t offset;
     uint32_t version;
     uint32_t files;
@@ -61,12 +81,16 @@ mpq_info__archive_info(const mpq_cli_context_s *context, size_t number, size_t c
         ) &&
         mpq_cli__library_ok(
             context, "obtain archive packed total",
-            libmpq__archive_size_packed(archive, &size_packed)
+            libmpq__archive_size_packed(archive, &sizes.packed)
         ) &&
         mpq_cli__library_ok(
             context, "obtain archive unpacked total",
-            libmpq__archive_size_unpacked(archive, &size_unpacked)
+            libmpq__archive_size_unpacked(archive, &sizes.unpacked)
         );
+    if (success && (offset < 0 || sizes.packed < 0 || sizes.unpacked < 0)) {
+        mpq_cli__error(context, "invalid negative archive offset or size");
+        success = false;
+    }
     int32_t close_status = libmpq__archive_close(archive);
     if (!success || !mpq_cli__library_ok(context, "close archive", close_status)) {
         return false;
@@ -78,14 +102,13 @@ mpq_info__archive_info(const mpq_cli_context_s *context, size_t number, size_t c
     NOTICE("archive number:\t\t\t%zu/%zu\n", number, count);
     NOTICE("archive name:\t\t\t%s\n", context->archive);
     NOTICE("archive version:\t\t%" PRIu32 "\n", version);
-    NOTICE("archive offset:\t\t\t%" PRId64 "\n", offset);
+    NOTICE("archive offset:\t\t\t%" PRId64 " bytes\n", offset);
     NOTICE("archive files:\t\t\t%" PRIu32 "\n", files);
-    NOTICE("archive packed size:\t\t%" PRId64 "\n", size_packed);
-    NOTICE("archive unpacked size:\t\t%" PRId64 "\n", size_unpacked);
-    NOTICE(
-        "archive compression ratio:\t%.2f\n",
-        (100 - ((float)size_packed / (float)size_unpacked * 100))
-    );
+    NOTICE("total member packed size:\t%" PRId64 " bytes\n", sizes.packed);
+    NOTICE("total member unpacked size:\t%" PRId64 " bytes\n", sizes.unpacked);
+    char savings[SAVINGS_SIZE];
+    mpq_info__savings(&sizes, savings);
+    NOTICE("total member savings:\t\t%s\n", savings);
     return true;
 }
 
@@ -110,29 +133,44 @@ mpq_info__run(const char *program, const mpq_cli_request_s *request)
     return result;
 }
 
+/* Collect and add a member before printing its row or detail block. */
 static bool
 mpq_info__list_member(
     const mpq_cli_context_s *context, mpq_archive_s *archive, uint32_t count, bool full,
-    bool separate
+    bool separate, mpq_info_sizes_s *totals
 )
 {
-    libmpq__off_t size_packed;
-    libmpq__off_t size_unpacked;
+    mpq_info_sizes_s sizes;
+    libmpq__off_t offset;
     uint32_t flags;
     char filename[MPQ_GENERATED_FILENAME_SIZE];
     uint32_t index = *context->index;
 
     if (!mpq_cli__library_ok(
             context, "obtain member packed size",
-            libmpq__file_size_packed(archive, index, &size_packed)
+            libmpq__file_size_packed(archive, index, &sizes.packed)
         ) ||
         !mpq_cli__library_ok(
             context, "obtain member unpacked size",
-            libmpq__file_size_unpacked(archive, index, &size_unpacked)
+            libmpq__file_size_unpacked(archive, index, &sizes.unpacked)
+        ) ||
+        !mpq_cli__library_ok(
+            context, "obtain member offset", libmpq__file_offset(archive, index, &offset)
         ) ||
         !mpq_cli__library_ok(
             context, "obtain member flags", libmpq__file_flags(archive, index, &flags)
         )) {
+        return false;
+    }
+
+    /* Check both additions before changing the totals or displaying this member. */
+    if (offset < 0 || sizes.packed < 0 || sizes.unpacked < 0) {
+        mpq_cli__error(context, "invalid negative member offset or size");
+        return false;
+    }
+    if (sizes.packed > INT64_MAX - totals->packed ||
+        sizes.unpacked > INT64_MAX - totals->unpacked) {
+        mpq_cli__error(context, "listed member size totals exceed the supported range");
         return false;
     }
     if (!mpq_extract__file_name(index, filename, sizeof(filename))) {
@@ -140,28 +178,32 @@ mpq_info__list_member(
         return false;
     }
 
-    double ratio = 100 - fabs((float)size_packed / (float)size_unpacked * 100);
+    totals->packed += sizes.packed;
+    totals->unpacked += sizes.unpacked;
+    char savings[SAVINGS_SIZE];
+    mpq_info__savings(&sizes, savings);
     const char *compressed = (flags & LIBMPQ_FILE_FLAG_COMPRESS) ? "yes" : "no";
     const char *imploded = (flags & LIBMPQ_FILE_FLAG_IMPLODE) ? "yes" : "no";
     const char *encrypted = (flags & LIBMPQ_FILE_FLAG_ENCRYPTED) ? "yes" : "no";
 
     if (full) {
         NOTICE(
-            "  %4" PRIu32 "   %10" PRId64 "   %9" PRId64 " %6.0f%%   %3s   %3s   %3s   %s\n", index,
-            size_packed, size_unpacked, ratio, compressed, imploded, encrypted, filename
+            "%10" PRIu32 " %12" PRId64 " %12" PRId64 " %12" PRId64 " %9s %4s %4s %4s  %s\n", index,
+            offset, sizes.packed, sizes.unpacked, savings, compressed, imploded, encrypted, filename
         );
     } else {
         if (separate) {
             NOTICE("\n");
         }
-        NOTICE("file number:			%" PRIu32 "/%" PRIu32 "\n", index, count);
-        NOTICE("file packed size:		%" PRId64 "\n", size_packed);
-        NOTICE("file unpacked size:		%" PRId64 "\n", size_unpacked);
-        NOTICE("file compression ratio:		%.2f%%\n", ratio);
-        NOTICE("file compressed:		%s\n", compressed);
-        NOTICE("file imploded:			%s\n", imploded);
-        NOTICE("file encrypted:			%s\n", encrypted);
-        NOTICE("file name:			%s\n", filename);
+        NOTICE("file number:\t\t\t%" PRIu32 "/%" PRIu32 "\n", index, count);
+        NOTICE("file offset in archive:\t\t%" PRId64 " bytes\n", offset);
+        NOTICE("file packed size:\t\t%" PRId64 " bytes\n", sizes.packed);
+        NOTICE("file unpacked size:\t\t%" PRId64 " bytes\n", sizes.unpacked);
+        NOTICE("file savings:\t\t\t%s\n", savings);
+        NOTICE("file compressed:\t\t%s\n", compressed);
+        NOTICE("file imploded:\t\t\t%s\n", imploded);
+        NOTICE("file encrypted:\t\t\t%s\n", encrypted);
+        NOTICE("file name:\t\t\t%s\n", filename);
     }
     return true;
 }
@@ -170,13 +212,15 @@ mpq_info__list_member(
 static bool
 mpq_info__list_members(
     mpq_cli_context_s context, const mpq_cli_request_s *request, mpq_archive_s *archive,
-    uint32_t count
+    uint32_t count, mpq_info_sizes_s *totals
 )
 {
     bool full = request->index_count == 0;
     if (full) {
-        NOTICE("number   ucmp. size   cmp. size   ratio   cmp   imp   enc   filename\n");
-        NOTICE("------   ----------   ---------   -----   ---   ---   ---   --------\n");
+        NOTICE(
+            "%10s %12s %12s %12s %9s %4s %4s %4s  %s\n", "Index", "Offset (B)", "Packed (B)",
+            "Unpacked (B)", "Savings", "Cmp", "Imp", "Enc", "Filename"
+        );
     }
 
     size_t selections = full ? count : request->index_count;
@@ -193,7 +237,7 @@ mpq_info__list_members(
                 context.archive, index
             );
         }
-        if (!mpq_info__list_member(&context, archive, count, full, i != 0)) {
+        if (!mpq_info__list_member(&context, archive, count, full, i != 0, totals)) {
             return false;
         }
     }
@@ -217,35 +261,25 @@ mpq_list__run(const char *program, const mpq_cli_request_s *request)
     }
 
     uint32_t count;
-    libmpq__off_t size_packed = 0;
-    libmpq__off_t size_unpacked = 0;
+    mpq_info_sizes_s totals = { 0 };
     bool success =
         mpq_cli__library_ok(
             &context, "obtain archive member count", libmpq__archive_files(archive, &count)
         ) &&
-        mpq_info__list_members(context, request, archive, count);
-    if (success && full) {
-        success = mpq_cli__library_ok(
-                      &context, "obtain archive packed total",
-                      libmpq__archive_size_packed(archive, &size_packed)
-                  ) &&
-                  mpq_cli__library_ok(
-                      &context, "obtain archive unpacked total",
-                      libmpq__archive_size_unpacked(archive, &size_unpacked)
-                  );
-    }
+        mpq_info__list_members(context, request, archive, count, &totals);
     int32_t close_status = libmpq__archive_close(archive);
     if (!success || !mpq_cli__library_ok(&context, "close archive", close_status)) {
         return MPQ_CLI_FAILURE;
     }
 
-    /* A full listing receives a totals row only after the archive closes successfully. */
-    if (full) {
-        NOTICE("------   ----------   ---------   -----   ---   ---   ---   --------\n");
-        NOTICE(
-            "  %4" PRIu32 "   %10" PRId64 "   %9" PRId64 " %6.0f%%   %s\n", count, size_packed,
-            size_unpacked, (100 - fabs(((float)size_packed / (float)size_unpacked * 100))), path
-        );
-    }
+    /* A successful listing totals exactly the rows printed, including repeated selections. */
+    char savings[SAVINGS_SIZE];
+    mpq_info__savings(&totals, savings);
+    NOTICE(
+        "\n%s totals: %zu listed, %" PRId64 " packed bytes, %" PRId64
+        " unpacked bytes, %s savings\n",
+        full ? "Archive member" : "Selection", full ? (size_t)count : request->index_count,
+        totals.packed, totals.unpacked, savings
+    );
     return MPQ_CLI_SUCCESS;
 }

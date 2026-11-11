@@ -150,6 +150,20 @@ Use `-q` or `--quiet` to suppress only successful extraction notices, or
 verbose are mutually exclusive. Repeating either flag is allowed.
 Requested data, help, and version go to stdout. Diagnostics go to stderr.
 
+`mpq info` reports the archive format version, its start offset in the
+backing file, the member count, and total packed and unpacked member bytes.
+Packed bytes measure stored member data, including applicable sector
+tables. Unpacked bytes measure logical member data. The packed total
+excludes archive headers and archive-level tables.
+
+`mpq list` shows each member's index, byte offset relative to the archive
+start, packed and unpacked sizes, savings, stored compression, implode and
+encryption flags, and generated extraction filename. Listing totals cover
+the members shown, counting repeated selections each time. Savings is
+`100 * (1 - packed / unpacked)`, calculated from total bytes for aggregates.
+Savings is negative when packed size exceeds unpacked size and is `N/A`
+when unpacked size is zero.
+
 ### Examples
 
 ```sh
