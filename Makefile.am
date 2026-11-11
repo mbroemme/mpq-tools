@@ -3,7 +3,8 @@ SUBDIRS = \
 	src \
 	docs/man1
 
-# Project documentation included in the source distribution.
+# Additional build inputs and documentation for the source distribution.
 EXTRA_DIST = \
+	CMakeLists.txt \
 	COPYING \
 	README.md
