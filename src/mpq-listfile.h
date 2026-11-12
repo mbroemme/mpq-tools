@@ -29,9 +29,9 @@
 typedef struct mpq_listfile mpq_listfile_s;
 
 /*
- * Resolve ordered paths against a borrowed archive. A fresh output pointer receives
- * an owned mapping on success, or NULL for no paths or failure. No rows are published
- * by this function. Destroy the mapping with mpq_listfile__free.
+ * Resolve ordered paths, then the optional neutral internal listfile, against a
+ * borrowed archive. The output receives an owned mapping on success, or NULL
+ * when there are no sources or on failure. Destroy it with mpq_listfile__free.
  */
 bool mpq_listfile__load(
     mpq_listfile_s **result, const mpq_cli_context_s *context, mpq_archive_s *archive,

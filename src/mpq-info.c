@@ -293,7 +293,7 @@ mpq_list__run(const char *program, const mpq_cli_request_s *request)
     mpq_info_sizes_s totals = { 0 };
     mpq_listfile_s *names = NULL;
 
-    /* Finish all explicit resource work before printing any listing output. */
+    /* Finish external and internal listfile processing before printing any rows. */
     bool success =
         mpq_cli__library_ok(
             &context, "obtain archive member count", libmpq__archive_files(archive, &count)

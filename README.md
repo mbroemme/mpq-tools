@@ -173,8 +173,16 @@ filename bytes, including whitespace, case, slashes and semicolons, are
 preserved. Missing candidates are normal. An unreadable or invalid
 requested listfile fails the operation before listing output.
 
+`mpq list` also reads the archive's exact neutral `(listfile)` (locale 0,
+platform 0) when present. Its candidates follow all explicit listfiles.
+Internal lists use the same delimiters and preserve any leading BOM
+bytes. A missing neutral listfile is silently skipped. An ambiguous,
+malformed or unreadable internal listfile is reported and its names are
+discarded while numeric listing continues. Allocation and mapping
+failures still fail the command. Installed listfiles require explicit paths.
+
 The `Name` field shows the first resolved candidate for each member in
-listfile and line order, or `-` when unresolved. A candidate may differ
+resource and line order, or `-` when unresolved. A candidate may differ
 from the original archive filename. Display escapes control and
 non-ASCII bytes as `\xHH`, doubles literal backslashes, and displays a
 literal single hyphen as `\x2D`. The `Filename` field still shows the

@@ -116,10 +116,11 @@ This marker is recognized in command scope before the first archive operand.
 A lone
 .B \-
 is a literal archive pathname.
-.SH EXTERNAL LISTFILES
+.SH LISTFILES
 Use one filename per line, separated by CR, LF or CRLF. The final line may
-omit a delimiter. Empty lines are ignored. An initial UTF-8 BOM is removed.
-UTF-16 BOMs and embedded NUL bytes are rejected. All other filename bytes,
+omit a delimiter. Empty lines are ignored and embedded NUL bytes are rejected.
+External listfiles strip an initial UTF-8 BOM and reject UTF-16 BOMs.
+All other filename bytes,
 including whitespace, case, separators and semicolons, are preserved.
 .PP
 For each member, Name shows the first resolved candidate in listfile and line
@@ -128,6 +129,15 @@ Unresolved members show a hyphen. Control and non-ASCII bytes are shown
 as \exHH, literal backslashes are doubled, and a literal
 single hyphen is shown as \ex2D.
 Filename still shows the generated extraction filename.
+.PP
+The archive's exact neutral
+.B (listfile)
+(locale 0, platform 0) is read automatically after explicit listfiles.
+It uses the same delimiters and preserves any leading BOM bytes.
+A missing neutral listfile is silently skipped. An ambiguous, malformed
+or unreadable internal listfile is reported and its names are discarded
+while numeric listing continues. Allocation and mapping failures still
+fail the command. Installed listfiles require explicit paths.
 .SH SIZE AND SAVINGS
 Packed size measures stored member bytes, including applicable sector tables.
 Unpacked size measures logical member bytes.

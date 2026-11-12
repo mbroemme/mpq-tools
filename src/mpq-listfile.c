@@ -23,15 +23,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define LISTFILE_CHUNK_SIZE 4096
+
+static const char internal_listfile[] = "(listfile)";
+
 typedef struct mpq_listfile_spelling
 {
     char *name;
     uint32_t hash;
+    size_t first_match;
 } mpq_listfile_spelling_s;
 
 typedef struct mpq_listfile_match
 {
-    const char *name;
+    char *name;
     mpq_file_identity_s identity;
     size_t order;
     bool exact;
@@ -58,6 +63,7 @@ typedef struct mpq_listfile_input
     char *candidate;
     size_t length;
     size_t capacity;
+    bool fatal;
 } mpq_listfile_input_s;
 
 static void
@@ -65,6 +71,14 @@ mpq_listfile__error(const mpq_listfile_input_s *input, const char *message)
 {
     mpq_cli__error_prefix(input->context);
     fprintf(stderr, "listfile '%s': %s\n", input->path, message);
+}
+
+static bool
+mpq_listfile__application_error(mpq_listfile_input_s *input, const char *message)
+{
+    input->fatal = true;
+    mpq_listfile__error(input, message);
+    return false;
 }
 
 static void
@@ -78,8 +92,11 @@ mpq_listfile__io_error(const mpq_listfile_input_s *input, const char *action, in
 }
 
 static void
-mpq_listfile__lookup_error(const mpq_listfile_input_s *input, const char *action, int32_t status)
+mpq_listfile__library_error(mpq_listfile_input_s *input, const char *action, int32_t status)
 {
+    if (status == LIBMPQ_ERROR_MALLOC) {
+        input->fatal = true;
+    }
     const char *message = libmpq__strerror(status);
     mpq_cli__error_prefix(input->context);
     fprintf(
@@ -118,21 +135,19 @@ mpq_listfile__spelling_slot(
 }
 
 static bool
-mpq_listfile__grow_spellings(const mpq_listfile_input_s *input)
+mpq_listfile__grow_spellings(mpq_listfile_input_s *input)
 {
     mpq_listfile_s *mapping = input->mapping;
     size_t limit = SIZE_MAX / sizeof(*mapping->spellings);
     if (mapping->spelling_count >= limit / 2) {
-        mpq_listfile__error(input, "too many resolved names");
-        return false;
+        return mpq_listfile__application_error(input, "too many resolved names");
     }
     size_t capacity = mpq_listfile__capacity(
         mapping->spelling_capacity, (mapping->spelling_count + 1) * 2, sizeof(*mapping->spellings)
     );
     mpq_listfile_spelling_s *spellings = calloc(capacity, sizeof(*spellings));
     if (spellings == NULL) {
-        mpq_listfile__error(input, "cannot allocate resolved name cache");
-        return false;
+        return mpq_listfile__application_error(input, "cannot allocate resolved name cache");
     }
     for (size_t i = 0; i < mapping->spelling_capacity; ++i) {
         mpq_listfile_spelling_s entry = mapping->spellings[i];
@@ -146,8 +161,8 @@ mpq_listfile__grow_spellings(const mpq_listfile_input_s *input)
     return true;
 }
 
-static const char *
-mpq_listfile__retain(const mpq_listfile_input_s *input, uint32_t hash)
+static char *
+mpq_listfile__retain(mpq_listfile_input_s *input, uint32_t hash)
 {
     mpq_listfile_s *mapping = input->mapping;
     if (mapping->spelling_count == mapping->spelling_capacity / 2 &&
@@ -158,40 +173,39 @@ mpq_listfile__retain(const mpq_listfile_input_s *input, uint32_t hash)
     /* The parser reserved room for the string terminator when it appended each byte. */
     char *copy = malloc(input->length + 1);
     if (copy == NULL) {
-        mpq_listfile__error(input, "cannot allocate resolved name");
+        mpq_listfile__application_error(input, "cannot allocate resolved name");
         return NULL;
     }
     memcpy(copy, input->candidate, input->length + 1);
     mpq_listfile_spelling_s *slot = mpq_listfile__spelling_slot(
         mapping->spellings, mapping->spelling_capacity, hash, input->candidate
     );
-    *slot = (mpq_listfile_spelling_s){ copy, hash };
+    *slot = (mpq_listfile_spelling_s){ copy, hash, mapping->match_count };
     mapping->spelling_count++;
     return copy;
 }
 
 static bool
 mpq_listfile__record(
-    const mpq_listfile_input_s *input, const char *name, mpq_file_identity_s identity, bool exact
+    mpq_listfile_input_s *input, char *name, mpq_file_identity_s identity, bool exact
 )
 {
     mpq_listfile_s *mapping = input->mapping;
     if (identity.file_number >= input->members) {
-        mpq_listfile__error(input, "resolved member index is out of range");
-        return false;
+        return mpq_listfile__application_error(input, "resolved member index is out of range");
     }
     if (mapping->match_count == mapping->match_capacity) {
         size_t capacity = mpq_listfile__capacity(
             mapping->match_capacity, mapping->match_count + 1, sizeof(*mapping->matches)
         );
         if (capacity == 0) {
-            mpq_listfile__error(input, "too many resolved member identities");
-            return false;
+            return mpq_listfile__application_error(input, "too many resolved member identities");
         }
         mpq_listfile_match_s *matches = realloc(mapping->matches, capacity * sizeof(*matches));
         if (matches == NULL) {
-            mpq_listfile__error(input, "cannot allocate resolved member identities");
-            return false;
+            return mpq_listfile__application_error(
+                input, "cannot allocate resolved member identities"
+            );
         }
         mapping->matches = matches;
         mapping->match_capacity = capacity;
@@ -202,16 +216,21 @@ mpq_listfile__record(
     return true;
 }
 
-/* The pin's ordinary lookup reaches the same classic/HET probe chains as strict lookup. */
-static bool
-mpq_listfile__resolve(const mpq_listfile_input_s *input)
+static uint32_t
+mpq_listfile__hash(const char *name)
 {
     uint32_t start;
     uint32_t hash_a;
     uint32_t hash_b;
-    libmpq__file_hash(input->candidate, &start, &hash_a, &hash_b);
-    uint32_t hash = start ^ hash_a ^ hash_b;
+    libmpq__file_hash(name, &start, &hash_a, &hash_b);
+    return start ^ hash_a ^ hash_b;
+}
 
+/* The pin's ordinary lookup reaches the same classic/HET probe chains as strict lookup. */
+static bool
+mpq_listfile__resolve(mpq_listfile_input_s *input)
+{
+    uint32_t hash = mpq_listfile__hash(input->candidate);
     const mpq_listfile_s *mapping = input->mapping;
     if (mapping->spelling_capacity != 0 &&
         mpq_listfile__spelling_slot(
@@ -227,11 +246,11 @@ mpq_listfile__resolve(const mpq_listfile_input_s *input)
         return true;
     }
     if (status != 0) {
-        mpq_listfile__lookup_error(input, "resolve filename", status);
+        mpq_listfile__library_error(input, "resolve filename", status);
         return false;
     }
 
-    const char *name = mpq_listfile__retain(input, hash);
+    char *name = mpq_listfile__retain(input, hash);
     if (name == NULL) {
         return false;
     }
@@ -247,7 +266,7 @@ mpq_listfile__resolve(const mpq_listfile_input_s *input)
         if (status != 0) {
 
             /* The API does not separate ambiguity from other FORMAT failures. */
-            mpq_listfile__lookup_error(input, "enumerate filename identities", status);
+            mpq_listfile__library_error(input, "enumerate filename identities", status);
             return false;
         }
         if (!mpq_listfile__record(input, name, identity, true)) {
@@ -255,8 +274,9 @@ mpq_listfile__resolve(const mpq_listfile_input_s *input)
         }
         ordinary_qualified = ordinary_qualified || identity.file_number == ordinary;
         if (ordinal == UINT32_MAX) {
-            mpq_listfile__error(input, "filename identity ordinal exceeds the supported range");
-            return false;
+            return mpq_listfile__application_error(
+                input, "filename identity ordinal exceeds the supported range"
+            );
         }
     }
 
@@ -283,16 +303,16 @@ static bool
 mpq_listfile__append(mpq_listfile_input_s *input, unsigned char byte)
 {
     if (input->length > SIZE_MAX - 2) {
-        mpq_listfile__error(input, "filename candidate exceeds the supported size");
-        return false;
+        return mpq_listfile__application_error(
+            input, "filename candidate exceeds the supported size"
+        );
     }
     size_t required = input->length + 2;
     if (required > input->capacity) {
         size_t capacity = mpq_listfile__capacity(input->capacity, required, sizeof(char));
         char *candidate = realloc(input->candidate, capacity);
         if (candidate == NULL) {
-            mpq_listfile__error(input, "cannot allocate filename candidate");
-            return false;
+            return mpq_listfile__application_error(input, "cannot allocate filename candidate");
         }
         input->candidate = candidate;
         input->capacity = capacity;
@@ -340,7 +360,7 @@ mpq_listfile__consume_prefix(mpq_listfile_input_s *input, const unsigned char *p
 static bool
 mpq_listfile__read(mpq_listfile_input_s *input, FILE *file)
 {
-    unsigned char chunk[4096];
+    unsigned char chunk[LISTFILE_CHUNK_SIZE];
     unsigned char prefix[3];
     size_t prefix_length = 0;
     for (;;) {
@@ -395,6 +415,141 @@ mpq_listfile__read_path(mpq_listfile_input_s *input)
     return success;
 }
 
+static bool
+mpq_listfile__ensure_mapping(mpq_listfile_input_s *input)
+{
+    if (input->mapping != NULL) {
+        return true;
+    }
+    input->mapping = calloc(1, sizeof(*input->mapping));
+    if (input->mapping == NULL) {
+        return mpq_listfile__application_error(input, "cannot allocate resolved member mapping");
+    }
+    return true;
+}
+
+/*
+ * Rows are still in encounter order and every surviving spelling owns at least
+ * one row. Rebuild the probe chains from those rows without allocating.
+ */
+static void
+mpq_listfile__rollback(mpq_listfile_s *mapping, size_t matches, size_t spellings)
+{
+    if (mapping->spelling_count == spellings) {
+        return;
+    }
+    for (size_t i = 0; i < mapping->spelling_capacity; ++i) {
+        mpq_listfile_spelling_s *entry = &mapping->spellings[i];
+        if (entry->first_match >= matches) {
+            free(entry->name);
+        }
+        *entry = (mpq_listfile_spelling_s){ 0 };
+    }
+    for (size_t i = 0; i < matches; ++i) {
+        char *name = mapping->matches[i].name;
+        if (i == 0 || name != mapping->matches[i - 1].name) {
+            uint32_t hash = mpq_listfile__hash(name);
+            mpq_listfile_spelling_s *slot = mpq_listfile__spelling_slot(
+                mapping->spellings, mapping->spelling_capacity, hash, name
+            );
+            *slot = (mpq_listfile_spelling_s){ name, hash, i };
+        }
+    }
+    if (mapping->match_count > matches) {
+        memset(
+            mapping->matches + matches, 0,
+            (mapping->match_count - matches) * sizeof(*mapping->matches)
+        );
+    }
+    mapping->match_count = matches;
+    mapping->spelling_count = spellings;
+}
+
+/* Preserve the raw internal prefix. Only the external file reader handles BOMs. */
+static bool
+mpq_listfile__read_stream(mpq_listfile_input_s *input, mpq_stream_s *stream, libmpq__off_t expected)
+{
+    unsigned char chunk[LISTFILE_CHUNK_SIZE];
+    libmpq__off_t total = 0;
+    for (;;) {
+        libmpq__off_t count = -1;
+        int32_t status = libmpq__stream_read(stream, chunk, sizeof(chunk), &count);
+        if (status != 0) {
+            mpq_listfile__library_error(input, "read member stream", status);
+            return false;
+        }
+        if (count < 0 || count > (libmpq__off_t)sizeof(chunk) || count > expected - total) {
+            mpq_listfile__error(input, "invalid member stream transfer count");
+            return false;
+        }
+        if (count == 0) {
+            if (total != expected) {
+                mpq_listfile__error(input, "premature end of member stream");
+                return false;
+            }
+            return mpq_listfile__finish_candidate(input);
+        }
+        if (!mpq_listfile__consume(input, chunk, (size_t)count)) {
+            return false;
+        }
+        total += count;
+    }
+}
+
+/* Missing neutral identity is silent. Other source failures retain their diagnostics. */
+static bool
+mpq_listfile__read_internal(mpq_listfile_input_s *input)
+{
+    input->path = internal_listfile;
+    uint32_t index;
+    int32_t status =
+        libmpq__file_number_from_identity(input->archive, internal_listfile, 0, 0, &index);
+    if (status == LIBMPQ_ERROR_EXIST) {
+        return true;
+    }
+    if (status != 0) {
+        mpq_listfile__library_error(input, "locate neutral member", status);
+        return !input->fatal;
+    }
+    if (index >= input->members) {
+        return mpq_listfile__application_error(input, "neutral member index is out of range");
+    }
+
+    libmpq__off_t expected;
+    status = libmpq__file_size_unpacked(input->archive, index, &expected);
+    if (status != 0) {
+        mpq_listfile__library_error(input, "obtain unpacked member size", status);
+        return !input->fatal;
+    }
+    if (expected < 0) {
+        mpq_listfile__error(input, "invalid unpacked member size");
+        return true;
+    }
+
+    mpq_stream_s *stream = NULL;
+    status = libmpq__stream_open_name_identity(input->archive, internal_listfile, 0, 0, &stream);
+    if (status != 0) {
+        mpq_listfile__library_error(input, "open member stream", status);
+        return !input->fatal;
+    }
+
+    /* A close error also invalidates tentative rows. Finish before publishing any names. */
+    bool success = mpq_listfile__ensure_mapping(input);
+    size_t matches = success ? input->mapping->match_count : 0;
+    size_t spellings = success ? input->mapping->spelling_count : 0;
+    success = success && mpq_listfile__read_stream(input, stream, expected);
+    status = libmpq__stream_close(stream);
+    if (success && status != 0) {
+        mpq_listfile__library_error(input, "close member stream", status);
+        success = false;
+    }
+    if (!success && !input->fatal) {
+        mpq_listfile__rollback(input->mapping, matches, spellings);
+        input->length = 0;
+    }
+    return !input->fatal;
+}
+
 static int
 mpq_listfile__compare(const void *left, const void *right)
 {
@@ -413,29 +568,20 @@ mpq_listfile__load(
 )
 {
     *result = NULL;
-    if (count == 0) {
-        return true;
-    }
-    mpq_listfile_input_s input = {
-        .context = context, .path = paths[0], .archive = archive, .members = members
-    };
-    input.mapping = calloc(1, sizeof(*input.mapping));
-    if (input.mapping == NULL) {
-        mpq_listfile__error(&input, "cannot allocate resolved member mapping");
-        return false;
-    }
+    mpq_listfile_input_s input = { .context = context, .archive = archive, .members = members };
 
     bool success = true;
     for (size_t i = 0; i < count && success; ++i) {
         input.path = paths[i];
-        success = mpq_listfile__read_path(&input);
+        success = mpq_listfile__ensure_mapping(&input) && mpq_listfile__read_path(&input);
     }
+    success = success && mpq_listfile__read_internal(&input);
     free(input.candidate);
     if (!success) {
         mpq_listfile__free(input.mapping);
         return false;
     }
-    if (input.mapping->match_count > 1) {
+    if (input.mapping != NULL && input.mapping->match_count > 1) {
         qsort(
             input.mapping->matches, input.mapping->match_count, sizeof(*input.mapping->matches),
             mpq_listfile__compare
