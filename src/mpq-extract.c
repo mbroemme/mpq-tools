@@ -27,7 +27,7 @@
 #define _CRT_RAND_S
 #endif
 
-#include "mpq-cli.h"
+#include "mpq-extract.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -54,14 +54,10 @@
 
 #include <libmpq/mpq.h>
 
-#define EXTRACT_BUFFER_SIZE (64u * 1024u)
-
-#ifdef _WIN32
-#define TEMP_FILENAME_TEMPLATE ".mpq-extract-00000000000000000000000000000000"
-#else
-#define TEMP_FILENAME_TEMPLATE ".mpq-extract-XXXXXX"
-#endif
-
+/*
+ * Format the index with a minimum of six decimal digits in caller storage.
+ * Listing and extraction share this spelling for display and publication.
+ */
 bool
 mpq_extract__file_name(uint32_t file_number, char *filename, size_t filename_size)
 {
@@ -114,8 +110,8 @@ mpq_extract__create_temp(char *temp_name)
         }
 
         snprintf(
-            temp_name, sizeof(TEMP_FILENAME_TEMPLATE), ".mpq-extract-%08x%08x%08x%08x", random[0],
-            random[1], random[2], random[3]
+            temp_name, sizeof(MPQ_EXTRACT_TEMP_FILENAME_TEMPLATE), ".mpq-extract-%08x%08x%08x%08x",
+            random[0], random[1], random[2], random[3]
         );
         int fd = _open(temp_name, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
         if (fd >= 0 || errno != EEXIST) {
@@ -201,7 +197,7 @@ mpq_extract__copy_stream(
     uint8_t *buffer, libmpq__off_t size
 )
 {
-    const libmpq__off_t request = EXTRACT_BUFFER_SIZE;
+    const libmpq__off_t request = MPQ_EXTRACT_BUFFER_SIZE;
     libmpq__off_t total = 0;
     for (;;) {
         libmpq__off_t transferred = -1;
@@ -256,7 +252,7 @@ mpq_extract__extract_file(
         return false;
     }
 
-    char temp_name[] = TEMP_FILENAME_TEMPLATE;
+    char temp_name[] = MPQ_EXTRACT_TEMP_FILENAME_TEMPLATE;
     FILE *fp = NULL;
     libmpq__off_t size = -1;
     bool success = mpq_cli__library_ok(
@@ -287,6 +283,10 @@ mpq_extract__extract_file(
         success = false;
     }
 
+    /*
+     * Publish completed output or remove the temporary file while the destination is
+     * unchanged.
+     */
     success = success && mpq_extract__publish(context, temp_name, filename);
     if (!success) {
         mpq_extract__discard_temp(context, temp_name);
@@ -315,8 +315,10 @@ mpq_extract__members(
             success = false;
             break;
         }
+
+        /* Allocate one transfer buffer only after the first valid member is selected. */
         if (buffer == NULL) {
-            const size_t capacity = EXTRACT_BUFFER_SIZE;
+            const size_t capacity = MPQ_EXTRACT_BUFFER_SIZE;
             buffer = malloc(capacity);
             if (buffer == NULL) {
                 context.index = NULL;
@@ -340,6 +342,10 @@ mpq_extract__members(
     return success;
 }
 
+/*
+ * Own archive, dispatch numeric extraction, and close once. Preserve the first failure
+ * status.
+ */
 enum mpq_cli_status
 mpq_extract__run(const char *program, const mpq_cli_request_s *request)
 {

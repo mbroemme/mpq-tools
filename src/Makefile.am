@@ -20,11 +20,17 @@ bin_PROGRAMS = mpq
 AM_CPPFLAGS = $(LIBMPQ_CFLAGS)
 LDADD = $(LIBMPQ_LIBS)
 
+# Sources and private headers shared by Autotools and CMake.
 mpq_SOURCES = \
-	mpq-main.c \
 	mpq-cli.c \
 	mpq-cli.h \
+	mpq-extract.c \
+	mpq-extract.h \
+	mpq-help.c \
+	mpq-help.h \
 	mpq-info.c \
-	mpq-listfile.c \
-	mpq-listfile.h \
-	mpq-extract.c
+	mpq-info.h \
+	mpq-list.c \
+	mpq-list.h \
+	mpq-version.c \
+	mpq-version.h

@@ -22,9 +22,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* A generated member name holds ten decimal digits plus its affixes and NUL. */
-#define MPQ_GENERATED_FILENAME_SIZE sizeof("file4294967295.xxx")
-
 enum mpq_cli_command
 {
     MPQ_CLI_NO_COMMAND,
@@ -71,32 +68,16 @@ typedef struct mpq_cli_context
     const uint32_t *index;
 } mpq_cli_context_s;
 
-typedef enum mpq_cli_status (*mpq_cli_handler)(
-    const char *program, const mpq_cli_request_s *request
-);
-
+/* Return a borrowed name for a valid command value, or NULL for NO_COMMAND. */
 const char *mpq_cli__command_name(enum mpq_cli_command command);
 
-/*
- * Parse into a fresh or cleared request. On failure the request remains empty.
- * After use, clear a successful request before reusing it.
- */
-enum mpq_cli_status
-mpq_cli__parse(const char *program, int argc, char *const argv[], mpq_cli_request_s *request);
-
-void mpq_cli__clear(mpq_cli_request_s *request);
-
+/* Start a diagnostic line for the borrowed archive and optional member context. */
 void mpq_cli__error_prefix(const mpq_cli_context_s *context);
+
+/* Write a complete diagnostic line to stderr. */
 void mpq_cli__error(const mpq_cli_context_s *context, const char *message);
 
 /* Report a failed libmpq call on stderr and return false. Zero status returns true. */
 bool mpq_cli__library_ok(const mpq_cli_context_s *context, const char *operation, int32_t status);
-
-enum mpq_cli_status mpq_info__run(const char *program, const mpq_cli_request_s *request);
-enum mpq_cli_status mpq_list__run(const char *program, const mpq_cli_request_s *request);
-enum mpq_cli_status mpq_extract__run(const char *program, const mpq_cli_request_s *request);
-
-/* Format the generated name shared by listing and extraction. Return false on truncation. */
-bool mpq_extract__file_name(uint32_t file_number, char *filename, size_t filename_size);
 
 #endif
