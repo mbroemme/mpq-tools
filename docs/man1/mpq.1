@@ -27,131 +27,135 @@ mpq \- inspect MoPaQ archives and extract their members
 .RI [ OPTIONS "] " COMMAND
 .br
 .B mpq
-.RI [ OPTIONS "] info [\-\-] " ARCHIVE " [" ARCHIVE... ]
-.br
-.B mpq
-.RI [ OPTIONS "] list [\-i " INDEX "]... [\-\-listfile " PATH "]... [\-\-] " ARCHIVE
-.br
-.B mpq
-.RI [ OPTIONS "] extract [\-i " INDEX "]... [\-\-] " ARCHIVE
-.br
-.B mpq
-.BR \-h " | " \-\-help
-.br
-.B mpq
-.BR \-v " | " \-\-version
+.BR \-\-help " | " \-\-version
 .SH DESCRIPTION
-Requested data, help, and version information go to standard output.
+Place global options before the command. Place command-specific options
+after their command and before its arguments.
+Options cannot resume after an archive operand.
+Use full long option names. Short options cannot be grouped or take attached
+values.
+Use
+.B \-\-
+in command scope before the first archive operand to treat all following tokens
+as literal archive paths. A lone
+.B \-
+is a literal archive path.
+.PP
+Long options that take an argument accept either a space or an equals sign between the option and its argument.
+.PP
+Requested data, help and version information go to standard output.
 Errors and verbose diagnostics go to standard error.
-.SH COMMANDS
-.TP
-.B mpq info
-Display information for one or more archives in operand order.
-Report the format version, start offset in the backing file, member count,
-and aggregate member sizes and savings.
-Continue after individual failures.
-Failed operands produce an error on standard error.
-Successful blocks retain their original operand numbers on standard output.
-.TP
-.B mpq list
-List members of one archive, showing their indexes, byte offsets relative
-to the archive start, packed and unpacked sizes, savings, stored compression,
-implode and encryption flags, and generated extraction filenames.
-After a successful listing, totals include each displayed member,
-counting repeated selections each time.
-Stop at the first operational failure.
-.TP
-.B mpq extract
-Extract members of one archive to the current directory.
-Stop at the first operational failure. Earlier published files remain in place.
-.SH GLOBAL OPTIONS
-Global options precede the command.
+.SH OPTIONS
 .TP
 .BR \-h ", " \-\-help
-Display global help. Use as a standalone request.
+Show global help. Use alone.
 .TP
 .BR \-v ", " \-\-version
-Display the mpq-tools and libmpq versions. Use as a standalone request.
-.TP
-.BR \-q ", " \-\-quiet
-Suppress only successful extraction notices. Requested data, errors, help,
-and version information remain visible.
+Show mpq-tools and libmpq versions. Use alone.
 .TP
 .B \-\-verbose
-Report operation and selection details on standard error.
-Quiet and verbose are mutually exclusive.
-Either flag can be repeated.
-.SH COMMAND OPTIONS
-Place command options before the first archive operand.
+Write operation and selection details to standard error.
+Repeating this option has the same effect as specifying it once.
+.SH COMMANDS
+The command synopses omit the global options prefix. Global
+.B \-\-verbose
+may precede any command, including a request for command help.
+.SS info
+.B mpq info
+.RI [ OPTIONS "] " ARCHIVE...
+.PP
+Show each archive's format version, start offset in the backing file, member
+count, aggregate sizes and savings. Supply one or more paths in the desired
+order. Processing continues after individual failures. Successful blocks
+retain their original operand numbers.
 .TP
 .BR \-h ", " \-\-help
-Display command help. Use as the sole token after the command.
+Show command help. Use alone after the command.
+.SS list
+.B mpq list
+.RI [ OPTIONS "] " ARCHIVE
+.PP
+List members of one archive. Show numeric indexes, archive-relative offsets
+in bytes, packed and unpacked sizes, savings, and compression, implode and
+encryption flags. Totals after a successful listing include each displayed
+member, counting repeated selections. Processing stops at the first
+operational failure.
 .TP
-.BI "\-i " INDEX
-.TQ
-.BI "\-\-index " INDEX
-.TQ
-.BI \-\-index= INDEX
-Select a member of
-.B list
-or
-.B extract
-by its displayed unsigned 32-bit decimal index, starting at 0 for the first member.
-Repeat the option to process members in the given order, including duplicates.
-Omit indexes to process all members in archive order.
-Indexes refer to the opened archive and may change if it is modified or rebuilt.
+.BR \-h ", " \-\-help
+Show command help. Use alone after the command.
+.TP
+.BI "\-i " INDEX ", \-\-index " INDEX
+Select a member by its zero-based unsigned 32-bit decimal index
+(0 through 4294967295). Repeat to process selections in the given order,
+including duplicates. Omit indexes to process all members in archive order.
+Indexes refer to the opened archive and can change if it is modified or rebuilt.
+Malformed index syntax is a usage error. An index outside the archive's
+member range is an operational failure.
 .TP
 .BI "\-\-listfile " PATH
-.TQ
-.BI \-\-listfile= PATH
-Resolve filename candidates for
-.BR list .
-Repeat the option before the archive operand to read files in argument order.
-Missing candidates are normal. A requested file that cannot be read or parsed
-fails the operation before listing output.
-.TP
+Supply filename candidates from an external listfile. Repeat to read explicit
+files in argument order before the internal listfile. An empty path is invalid.
+A separate path argument can start with a hyphen, but a path named
 .B \-\-
-Treat subsequent tokens as literal archive operands.
-This marker is recognized in command scope before the first archive operand.
-A lone
-.B \-
-is a literal archive pathname.
-.SH LISTFILES
-Use one filename per line, separated by CR, LF or CRLF. The final line may
-omit a delimiter. Empty lines are ignored and embedded NUL bytes are rejected.
-External listfiles strip an initial UTF-8 BOM and reject UTF-16 BOMs.
-All other filename bytes,
-including whitespace, case, separators and semicolons, are preserved.
+requires the equals-separated form. Missing candidates are normal.
+A requested file that cannot be read or parsed fails the operation
+before listing output.
+.IP ""
+Use one filename per line, separated by CR, LF or CRLF.
+The final line may omit a delimiter. Empty lines are ignored and embedded
+NUL bytes are rejected. External listfiles strip an initial UTF-8 BOM and
+reject UTF-16 BOMs. Other filename bytes, including whitespace, case,
+separators and semicolons, are preserved.
 .PP
-For each member, Name shows the first resolved candidate in listfile and line
-order. A candidate may differ from the original archive filename.
-Unresolved members show a hyphen. Control and non-ASCII bytes are shown
-as \exHH, literal backslashes are doubled, and a literal
-single hyphen is shown as \ex2D.
-Filename still shows the generated extraction filename.
+.B Internal listfile
 .PP
 The archive's exact neutral
 .B (listfile)
-(locale 0, platform 0) is read automatically after explicit listfiles.
-It uses the same delimiters and preserves any leading BOM bytes.
+(locale 0, platform 0) is read automatically after explicit files.
+It uses the same delimiters and preserves leading BOM bytes.
 A missing neutral listfile is silently skipped. An ambiguous, malformed
-or unreadable internal listfile is reported and its names are discarded
-while numeric listing continues. Allocation and mapping failures still
-fail the command. Installed listfiles require explicit paths.
-.SH SIZE AND SAVINGS
-Packed size measures stored member bytes, including applicable sector tables.
-Unpacked size measures logical member bytes.
-Aggregate packed size excludes archive headers and archive-level tables.
-Savings is 100 times one minus the packed size divided by the unpacked size.
-Totals use aggregate byte counts.
-Savings is negative when packed size exceeds unpacked size and is
-.B N/A
-when unpacked size is zero.
-.SH EXTRACTION
+or unreadable internal listfile is reported and its names are discarded.
+Listing continues. Allocation and mapping failures fail the command.
+.PP
+.B Display names
+.PP
+Name shows the first resolved candidate for a member in resource and line
+order, giving explicit files precedence. A candidate may differ from the
+original archive filename. Unresolved members show a hyphen. Control and
+non-ASCII bytes appear as \exHH, literal backslashes are doubled, and a
+literal single hyphen appears as \ex2D. Filename shows the generated
+extraction filename.
+.SS extract
+.B mpq extract
+.RI [ OPTIONS "] " ARCHIVE
+.PP
+Extract members of one archive to the current directory. Processing stops
+at the first operational failure. Earlier published files remain in place.
+.TP
+.BR \-h ", " \-\-help
+Show command help. Use alone after the command.
+.TP
+.BI "\-i " INDEX ", \-\-index " INDEX
+Select a member by its zero-based unsigned 32-bit decimal index
+(0 through 4294967295). Repeat to process selections in the given order,
+including duplicates. Omit indexes to process all members in archive order.
+Indexes refer to the opened archive and can change if it is modified or rebuilt.
+Malformed index syntax is a usage error. An index outside the archive's
+member range is an operational failure.
+.TP
+.BR \-q ", " \-\-quiet
+Suppress successful extraction notices. Errors remain visible.
+Repeating quiet has the same effect as specifying it once.
+Quiet and global
+.B \-\-verbose
+cannot be combined.
+.PP
+.B Output and publication
+.PP
 Output names are generated from member indexes in the current working
 directory, starting with
 .BR file000000.xxx .
-Each member streams into an exclusively created temporary file.
+Each member streams in bounded chunks into an exclusively created temporary file.
 Publication occurs after successful decoding and closure of the stream and
 output file. It replaces an existing file with the same generated name.
 A failure before publication preserves that destination.
@@ -179,11 +183,37 @@ out-of-range member index.
 .TP
 .B 2
 Invalid invocation, including a malformed member index.
-.SH EXAMPLES
+.SH EXAMPLE
 .nf
-mpq info archive.mpq
-mpq list archive.mpq
-mpq extract \-i 0 \-i 2 archive.mpq
+# Show information about an archive
+$ mpq info archive.mpq
+
+# Inspect multiple archives
+$ mpq info base.mpq expansion.mpq
+
+# List all archive members
+$ mpq list archive.mpq
+
+# List selected members
+$ mpq list \-i 0 \-i 7 archive.mpq
+
+# Resolve names using an external listfile
+$ mpq list \-\-listfile names.txt archive.mpq
+
+# List members with detailed diagnostics
+$ mpq \-\-verbose list archive.mpq
+
+# List an archive whose name starts with a hyphen
+$ mpq list \-\- \-archive.mpq
+
+# Extract all archive members
+$ mpq extract archive.mpq
+
+# Extract a selected member
+$ mpq extract \-i 7 archive.mpq
+
+# Extract without successful extraction notices
+$ mpq extract \-\-quiet archive.mpq
 .fi
 .SH AUTHOR
 The mpq-tools project is maintained by

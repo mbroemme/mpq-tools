@@ -1,5 +1,5 @@
 /*
- *  mpq-list.c -- member listing and listfile resolution.
+ *  mpq-list.h -- private interface for member listing.
  *
  *  Listfile parsing copyright (c) 2026 Maik Broemme <mbroemme@libmpq.org>
  *  Member listing copyright (c) 2003-2008 Maik Broemme <mbroemme@libmpq.org>

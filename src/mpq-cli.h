@@ -68,9 +68,6 @@ typedef struct mpq_cli_context
     const uint32_t *index;
 } mpq_cli_context_s;
 
-/* Return a borrowed name for a valid command value, or NULL for NO_COMMAND. */
-const char *mpq_cli__command_name(enum mpq_cli_command command);
-
 /* Start a diagnostic line for the borrowed archive and optional member context. */
 void mpq_cli__error_prefix(const mpq_cli_context_s *context);
 

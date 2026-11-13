@@ -1,5 +1,5 @@
 /*
- *  mpq-info.c -- archive information.
+ *  mpq-info.h -- private interface for archive information.
  *
  *  Copyright (c) 2003-2007 Maik Broemme <mbroemme@libmpq.org>
  *

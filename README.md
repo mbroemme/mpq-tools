@@ -123,9 +123,9 @@ Native MSVC runtime qualification is pending.
 
 ```text
 mpq [OPTIONS] COMMAND
-mpq [OPTIONS] info [--] ARCHIVE [ARCHIVE...]
-mpq [OPTIONS] list [-i INDEX]... [--listfile PATH]... [--] ARCHIVE
-mpq [OPTIONS] extract [-i INDEX]... [--] ARCHIVE
+mpq info [OPTIONS] ARCHIVE...
+mpq list [OPTIONS] ARCHIVE
+mpq extract [OPTIONS] ARCHIVE
 mpq -h | --help
 mpq -v | --version
 ```
@@ -133,21 +133,26 @@ mpq -v | --version
 Run global help (`-h`, `--help`) and version (`-v`, `--version`) as
 stand-alone requests. Run `mpq COMMAND --help` for command-specific help.
 Each command accepts `-h` or `--help` as its sole command argument.
-Place global options before the command and command options before the
-first archive operand. Use `--` only after the command and before the first
+Place global options before the command. Place command-specific options
+after their command and before its arguments.
+Use `--` only after the command and before the first
 operand to treat subsequent tokens as literal archive paths. A lone `-`
 is a literal archive pathname.
 
-For `list` and `extract`, use `-i INDEX`, `--index INDEX`, or
-`--index=INDEX` with an unsigned 32-bit decimal index. Index 0 selects the first
+Long options that take an argument accept either a space or an equals sign
+between the option and its argument.
+
+For `list` and `extract`, use `-i INDEX` or `--index INDEX`
+with an unsigned 32-bit decimal index. Index 0 selects the first
 member and matches its displayed index. Repeat the option to process
 indexes in the given order, including duplicates. Omit indexes to process
 all members in archive order. Indexes refer to the opened archive and may
 change if it is modified or rebuilt.
 
-Use `-q` or `--quiet` to suppress only successful extraction notices, or
-`--verbose` for operation and selection details on stderr. Quiet and
-verbose are mutually exclusive. Repeating either flag is allowed.
+Use `--verbose` before the command for operation and selection details
+on stderr. Use `-q` or `--quiet` after `extract` and before the archive
+to suppress successful extraction notices. Quiet and verbose are
+mutually exclusive. Repeating either option is allowed.
 Requested data, help, and version go to stdout. Diagnostics go to stderr.
 
 `mpq info` reports the archive format version, its start offset in the
@@ -164,9 +169,10 @@ the members shown, counting repeated selections each time. Savings is
 Savings is negative when packed size exceeds unpacked size and is `N/A`
 when unpacked size is zero.
 
-For `mpq list`, repeat `--listfile PATH` or `--listfile=PATH` before the
-archive operand to resolve candidates from explicit external files. Use
-one filename per line, separated by CR, LF or CRLF. The final line may
+For `mpq list`, repeat `--listfile PATH` before the archive operand to
+resolve candidates from explicit external files. A path literally named
+`--` requires the equals-separated form. Use one filename per line,
+separated by CR, LF or CRLF. The final line may
 omit a delimiter. Empty lines are ignored, and an initial UTF-8 BOM is
 removed. UTF-16 BOMs and embedded NUL bytes are rejected. All other
 filename bytes, including whitespace, case, slashes and semicolons, are
@@ -193,11 +199,13 @@ generated extraction filename. Extraction continues to use that name.
 ```sh
 mpq info first.mpq second.mpq
 mpq list first.mpq
-mpq list -i 0 --index=2 first.mpq
+mpq list -i 0 --index 2 first.mpq
+mpq list --listfile names.txt first.mpq
+mpq --verbose list first.mpq
 
 mkdir extracted
 cd extracted
-mpq extract -i 0 -i 2 ../first.mpq
+mpq extract --quiet -i 0 -i 2 ../first.mpq
 ```
 
 The last command extracts the first and third members as
@@ -252,7 +260,7 @@ Maik Broemme initiated mpq-tools. The developers include:
 
 ## Thanks
 
-Thanks to the contributors whose earlier work helped make libmpq possible:
+Thanks to the contributors whose earlier work helped make mpq-tools possible:
 
 * Ladislav Zezula for creating StormLib.
 * Marko Friedemann for the initial StormLib port to Linux.

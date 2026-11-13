@@ -1,5 +1,5 @@
 /*
- *  mpq-extract.c -- functions for extract files from a given mpq archive.
+ *  mpq-extract.h -- private interface for member extraction.
  *
  *  Copyright (c) 2003-2008 Maik Broemme <mbroemme@libmpq.org>
  *

@@ -60,7 +60,7 @@ mpq_cli__program_name(const char *path)
 }
 
 /* Return a borrowed constant spelling or NULL for NO_COMMAND. Valid enum required. */
-const char *
+static const char *
 mpq_cli__command_name(enum mpq_cli_command command)
 {
     return command_names[command];
@@ -85,6 +85,29 @@ static bool
 mpq_cli__is_version(const char *token)
 {
     return strcmp(token, "-v") == 0 || strcmp(token, "--version") == 0;
+}
+
+/* Recognize the extract flag in either scope so misplaced uses can be explained. */
+static bool
+mpq_cli__is_quiet(const char *token)
+{
+    return strcmp(token, "-q") == 0 || strcmp(token, "--quiet") == 0;
+}
+
+/* Recognize only the list option and its supported attached-value form. */
+static bool
+mpq_cli__is_listfile(const char *token)
+{
+    return strcmp(token, "--listfile") == 0 ||
+           strncmp(token, "--listfile=", sizeof("--listfile=") - 1) == 0;
+}
+
+/* Recognize supported index spellings without consuming their values. */
+static bool
+mpq_cli__is_index(const char *token)
+{
+    return strcmp(token, "-i") == 0 || strcmp(token, "--index") == 0 ||
+           strncmp(token, "--index=", sizeof("--index=") - 1) == 0;
 }
 
 /* Accept only unsigned decimal syntax and check each digit before accumulation. */
@@ -131,7 +154,7 @@ mpq_cli__usage_error(
     fprintf(
         stderr,
         "\n"
-        "Try '%s%s%s --help' for usage.\n",
+        "Use '%s%s%s --help' for additional help.\n",
         program, separator, name
     );
     return MPQ_CLI_USAGE;
@@ -197,9 +220,31 @@ mpq_cli__parse_command(
         if (mpq_cli__is_help(token)) {
             return mpq_cli__usage_error(program, command, "help must stand alone", token);
         }
-        if (command == MPQ_CLI_LIST &&
-            (strcmp(token, "--listfile") == 0 ||
-             strncmp(token, "--listfile=", sizeof("--listfile=") - 1) == 0)) {
+        if (strcmp(token, "--verbose") == 0 || mpq_cli__is_version(token)) {
+            return mpq_cli__usage_error(
+                program, command, "global option must precede the command", token
+            );
+        }
+        if (mpq_cli__is_quiet(token)) {
+            if (command != MPQ_CLI_EXTRACT) {
+                return mpq_cli__usage_error(
+                    program, command, "option applies only to extract", token
+                );
+            }
+
+            /* Verbose was set in global scope. Reject a conflict before dispatch. */
+            if (parsed->verbose) {
+                return mpq_cli__usage_error(
+                    program, command, "--quiet and --verbose cannot be combined", NULL
+                );
+            }
+            parsed->quiet = true;
+            continue;
+        }
+        if (mpq_cli__is_listfile(token)) {
+            if (command != MPQ_CLI_LIST) {
+                return mpq_cli__usage_error(program, command, "option applies only to list", token);
+            }
             enum mpq_cli_status status =
                 mpq_cli__parse_listfile(program, argc, argv, &position, parsed);
             if (status != MPQ_CLI_SUCCESS) {
@@ -210,16 +255,23 @@ mpq_cli__parse_command(
 
         int remaining = argc - position;
         const char *value;
-        if (command != MPQ_CLI_INFO &&
-            (strcmp(token, "-i") == 0 || strcmp(token, "--index") == 0)) {
+        if (!mpq_cli__is_index(token)) {
+            return mpq_cli__usage_error(program, command, "unknown command option", token);
+        }
+        if (command == MPQ_CLI_INFO) {
+            return mpq_cli__usage_error(
+                program, command, "option applies only to list and extract", token
+            );
+        }
+
+        /* An attached value belongs to this index option, even if it is empty. */
+        if (strncmp(token, "--index=", sizeof("--index=") - 1) == 0) {
+            value = token + sizeof("--index=") - 1;
+        } else {
             if (position == argc - 1 || strcmp(argv[position + 1], "--") == 0) {
                 return mpq_cli__usage_error(program, command, "option requires an index", token);
             }
             value = argv[++position];
-        } else if (command != MPQ_CLI_INFO && strncmp(token, "--index=", 8) == 0) {
-            value = token + 8;
-        } else {
-            return mpq_cli__usage_error(program, command, "unknown command option", token);
         }
 
         uint32_t index;
@@ -256,7 +308,7 @@ mpq_cli__parse_command(
         }
     }
     if (position == argc) {
-        return mpq_cli__usage_error(program, command, "missing archive operand", NULL);
+        return mpq_cli__usage_error(program, command, "missing archive argument", NULL);
     }
     if (command != MPQ_CLI_INFO && position != argc - 1) {
         return mpq_cli__usage_error(
@@ -300,13 +352,19 @@ mpq_cli__parse(const char *program, int argc, char *const argv[], mpq_cli_reques
     int position = 1;
     for (; position < argc && mpq_cli__is_option(argv[position]); position++) {
         const char *token = argv[position];
-        if (strcmp(token, "-q") == 0 || strcmp(token, "--quiet") == 0) {
-            parsed.quiet = true;
-        } else if (strcmp(token, "--verbose") == 0) {
+        if (strcmp(token, "--verbose") == 0) {
             parsed.verbose = true;
         } else if (mpq_cli__is_help(token) || mpq_cli__is_version(token)) {
             return mpq_cli__usage_error(
                 program, MPQ_CLI_NO_COMMAND, "option must stand alone", token
+            );
+        } else if (mpq_cli__is_quiet(token)) {
+            return mpq_cli__usage_error(
+                program, MPQ_CLI_NO_COMMAND, "option applies only to extract", token
+            );
+        } else if (mpq_cli__is_index(token) || mpq_cli__is_listfile(token)) {
+            return mpq_cli__usage_error(
+                program, MPQ_CLI_NO_COMMAND, "command option must follow its command", token
             );
         } else {
             return mpq_cli__usage_error(
@@ -315,11 +373,6 @@ mpq_cli__parse(const char *program, int argc, char *const argv[], mpq_cli_reques
         }
     }
 
-    if (parsed.quiet && parsed.verbose) {
-        return mpq_cli__usage_error(
-            program, MPQ_CLI_NO_COMMAND, "--quiet and --verbose cannot be combined", NULL
-        );
-    }
     if (position >= argc) {
         return mpq_cli__usage_error(program, MPQ_CLI_NO_COMMAND, "missing command", NULL);
     }
