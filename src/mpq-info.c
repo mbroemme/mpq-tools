@@ -44,7 +44,7 @@ mpq_info__savings(const mpq_info_sizes_s *sizes, char result[MPQ_INFO_SAVINGS_SI
     snprintf(result, MPQ_INFO_SAVINGS_SIZE, "%.2f%%", savings);
 }
 
-/* Collect and close before writing anything for this archive, including its separator. */
+/* Collect and close before writing the archive block or the preceding blank line. */
 static bool
 mpq_info__archive_info(const mpq_cli_context_s *context, size_t number, size_t count, bool separate)
 {
@@ -52,6 +52,7 @@ mpq_info__archive_info(const mpq_cli_context_s *context, size_t number, size_t c
     libmpq__off_t offset;
     uint32_t version;
     uint32_t files;
+    uint32_t raw_chunk_size = 0;
     mpq_archive_s *archive;
 
     if (!mpq_cli__library_ok(
@@ -84,25 +85,42 @@ mpq_info__archive_info(const mpq_cli_context_s *context, size_t number, size_t c
         success = false;
     }
 
+    /* This getter reports v4 storage policy without reading or verifying checksums. */
+    if (success && version == 4) {
+        success = mpq_cli__library_ok(
+            context, "obtain raw MD5 chunk size",
+            libmpq__archive_raw_chunk_size_get(archive, &raw_chunk_size)
+        );
+    }
+
     /* Close the archive before printing its block and keep metadata failures authoritative. */
     int32_t close_status = libmpq__archive_close(archive);
     if (!success || !mpq_cli__library_ok(context, "close archive", close_status)) {
         return false;
     }
 
-    if (separate) {
-        printf("\n-- next archive --\n\n");
-    }
-    printf("archive number:\t\t\t%zu/%zu\n", number, count);
-    printf("archive name:\t\t\t%s\n", context->archive);
-    printf("archive version:\t\t%" PRIu32 "\n", version);
-    printf("archive offset:\t\t\t%" PRId64 " bytes\n", offset);
-    printf("archive files:\t\t\t%" PRIu32 "\n", files);
-    printf("total member packed size:\t%" PRId64 " bytes\n", sizes.packed);
-    printf("total member unpacked size:\t%" PRId64 " bytes\n", sizes.unpacked);
+    /* Print one compact block for this archive after its successful close. */
     char savings[MPQ_INFO_SAVINGS_SIZE];
     mpq_info__savings(&sizes, savings);
-    printf("total member savings:\t\t%s\n", savings);
+    if (separate) {
+        putchar('\n');
+    }
+    fputs("Archive: ", stdout);
+    mpq_cli__print_escaped(context->archive);
+    printf(
+        " (%zu/%zu)\n"
+        "Format: MPQ v%" PRIu32 ", offset %" PRId64 " bytes, %" PRIu32 " members\n"
+        "Storage: %" PRId64 " packed bytes, %" PRId64 " unpacked bytes, %s savings\n",
+        number, count, version, offset, files, sizes.packed, sizes.unpacked, savings
+    );
+    if (version == 4) {
+        fputs("Raw MD5 chunk size: ", stdout);
+        if (raw_chunk_size == 0) {
+            puts("Disabled");
+        } else {
+            printf("%" PRIu32 " bytes\n", raw_chunk_size);
+        }
+    }
     return true;
 }
 
