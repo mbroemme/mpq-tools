@@ -61,7 +61,7 @@
 bool
 mpq_extract__file_name(uint32_t file_number, char *filename, size_t filename_size)
 {
-    int result = snprintf(filename, filename_size, "file%06" PRIu32 ".xxx", file_number);
+    int result = snprintf(filename, filename_size, "file%06" PRIu32 ".bin", file_number);
     return result >= 0 && (size_t)result < filename_size;
 }
 
@@ -291,7 +291,7 @@ mpq_extract__extract_file(
     if (!success) {
         mpq_extract__discard_temp(context, temp_name);
     } else if (!quiet) {
-        printf("extracting %s\n", filename);
+        printf("Extracted: %s\n", filename);
     }
     return success;
 }

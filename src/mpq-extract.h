@@ -30,7 +30,7 @@
 #include "mpq-cli.h"
 
 /* A generated member name holds ten decimal digits plus its affixes and NUL. */
-#define MPQ_GENERATED_FILENAME_SIZE sizeof("file4294967295.xxx")
+#define MPQ_GENERATED_FILENAME_SIZE sizeof("file4294967295.bin")
 #define MPQ_EXTRACT_BUFFER_SIZE (64u * 1024u)
 
 #ifdef _WIN32
