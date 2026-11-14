@@ -445,6 +445,30 @@ mpq_cli__library_ok(const mpq_cli_context_s *context, const char *operation, int
 }
 
 /*
+ * Escape filename and archive label bytes without changing the operand or stored name.
+ * Use uppercase byte escapes outside printable ASCII and for a lone hyphen.
+ * The caller supplies any suffix. The final stdout check handles write errors.
+ */
+void
+mpq_cli__print_escaped(const char *label)
+{
+    if (label[0] == '-' && label[1] == '\0') {
+        printf("\\x%02X", (unsigned int)'-');
+        return;
+    }
+
+    for (const unsigned char *byte = (const unsigned char *)label; *byte != 0; ++byte) {
+        if (*byte == '\\') {
+            fputs("\\\\", stdout);
+        } else if (*byte < 0x20 || *byte > 0x7e) {
+            printf("\\x%02X", (unsigned int)*byte);
+        } else {
+            putchar(*byte);
+        }
+    }
+}
+
+/*
  * Invoke the handler for a recognized command after the whole request has passed syntax
  * validation.
  */

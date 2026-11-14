@@ -77,4 +77,7 @@ void mpq_cli__error(const mpq_cli_context_s *context, const char *message);
 /* Report a failed libmpq call on stderr and return false. Zero status returns true. */
 bool mpq_cli__library_ok(const mpq_cli_context_s *context, const char *operation, int32_t status);
 
+/* Write one borrowed display label to stdout without a trailing newline. */
+void mpq_cli__print_escaped(const char *label);
+
 #endif
