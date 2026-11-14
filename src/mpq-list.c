@@ -717,132 +717,139 @@ mpq_list__listfile_name(const mpq_listfile_s *mapping, uint32_t index)
                : NULL;
 }
 
-/*
- * Escape display bytes without modifying the underlying lookup spelling.
- * Use a bare hyphen only for absence. A literal hyphen is escaped.
- */
-static void
-mpq_list__print_name(const char *name)
-{
-    if (name == NULL) {
-        puts("-");
-        return;
-    }
-    if (name[0] == '-' && name[1] == '\0') {
-        printf("\\x%02X\n", (unsigned int)'-');
-        return;
-    }
-    for (const unsigned char *byte = (const unsigned char *)name; *byte != 0; ++byte) {
-        if (*byte == '\\') {
-            fputs("\\\\", stdout);
-        } else if (*byte < 0x20 || *byte > 0x7e) {
-            printf("\\x%02X", (unsigned int)*byte);
-        } else {
-            putchar(*byte);
-        }
-    }
-    putchar('\n');
-}
-
-/*
- * Read and validate metadata and both aggregate additions before printing.
- * Keep the generated filename and borrowed display candidate distinct.
- */
-static bool
-mpq_list__list_member(
-    const mpq_cli_context_s *context, mpq_archive_s *archive, uint32_t count, bool full,
-    bool separate, mpq_info_sizes_s *totals, const mpq_listfile_s *names
-)
+/* One row of validated public metadata, collected without reading its payload. */
+typedef struct mpq_list_member
 {
     mpq_info_sizes_s sizes;
     libmpq__off_t offset;
     uint32_t flags;
-    char filename[MPQ_GENERATED_FILENAME_SIZE];
-    uint32_t index = *context->index;
+} mpq_list_member_s;
 
+/* Summary counts describe displayed rows, including repeated selections. */
+typedef struct mpq_list_totals
+{
+    mpq_info_sizes_s sizes;
+    size_t listed;
+    size_t resolved;
+} mpq_list_totals_s;
+
+/* Define the eight displayed flag positions. Unlisted bits are ignored. */
+static const struct
+{
+    uint32_t mask;
+    char letter;
+} member_flags[] = {
+    { LIBMPQ_FILE_FLAG_COMPRESS, 'C' },      { LIBMPQ_FILE_FLAG_IMPLODE, 'I' },
+    { LIBMPQ_FILE_FLAG_ENCRYPTED, 'E' },     { LIBMPQ_FILE_FLAG_KEY, 'K' },
+    { LIBMPQ_FILE_FLAG_SINGLE, 'S' },        { LIBMPQ_FILE_FLAG_PATCH_FILE, 'P' },
+    { LIBMPQ_FILE_FLAG_DELETE_MARKER, 'D' }, { LIBMPQ_FILE_FLAG_SECTOR_CRC, 'R' },
+};
+
+/*
+ * Fill each displayed position with its letter or a hyphen for an unset bit.
+ * The caller provides one byte per position plus the terminating NUL.
+ */
+static void
+mpq_list__format_flags(uint32_t flags, char *letters)
+{
+    for (size_t i = 0; i < sizeof(member_flags) / sizeof(*member_flags); i++) {
+        letters[i] = (flags & member_flags[i].mask) ? member_flags[i].letter : '-';
+    }
+    letters[sizeof(member_flags) / sizeof(*member_flags)] = '\0';
+}
+
+/* Read one member's metadata and validate both aggregate additions before printing. */
+static bool
+mpq_list__read_member(
+    const mpq_cli_context_s *context, mpq_archive_s *archive, const mpq_info_sizes_s *totals,
+    mpq_list_member_s *member
+)
+{
+    uint32_t index = *context->index;
     if (!mpq_cli__library_ok(
             context, "obtain member packed size",
-            libmpq__file_size_packed(archive, index, &sizes.packed)
+            libmpq__file_size_packed(archive, index, &member->sizes.packed)
         ) ||
         !mpq_cli__library_ok(
             context, "obtain member unpacked size",
-            libmpq__file_size_unpacked(archive, index, &sizes.unpacked)
+            libmpq__file_size_unpacked(archive, index, &member->sizes.unpacked)
         ) ||
         !mpq_cli__library_ok(
-            context, "obtain member offset", libmpq__file_offset(archive, index, &offset)
+            context, "obtain member offset", libmpq__file_offset(archive, index, &member->offset)
         ) ||
         !mpq_cli__library_ok(
-            context, "obtain member flags", libmpq__file_flags(archive, index, &flags)
+            context, "obtain member flags", libmpq__file_flags(archive, index, &member->flags)
         )) {
         return false;
     }
 
-    /* Check both additions before changing the totals or displaying this member. */
-    if (offset < 0 || sizes.packed < 0 || sizes.unpacked < 0) {
+    /* The displayed byte counts are nonnegative, and both totals must remain representable. */
+    if (member->offset < 0 || member->sizes.packed < 0 || member->sizes.unpacked < 0) {
         mpq_cli__error(context, "invalid negative member offset or size");
         return false;
     }
-    if (sizes.packed > INT64_MAX - totals->packed ||
-        sizes.unpacked > INT64_MAX - totals->unpacked) {
+    if (member->sizes.packed > INT64_MAX - totals->packed ||
+        member->sizes.unpacked > INT64_MAX - totals->unpacked) {
         mpq_cli__error(context, "listed member size totals exceed the supported range");
         return false;
     }
-    if (!mpq_extract__file_name(index, filename, sizeof(filename))) {
-        mpq_cli__error(context, "cannot generate member filename");
-        return false;
-    }
-
-    /* Commit both sizes together after metadata and generated-name validation. */
-    totals->packed += sizes.packed;
-    totals->unpacked += sizes.unpacked;
-    char savings[MPQ_INFO_SAVINGS_SIZE];
-    mpq_info__savings(&sizes, savings);
-    const char *compressed = (flags & LIBMPQ_FILE_FLAG_COMPRESS) ? "yes" : "no";
-    const char *imploded = (flags & LIBMPQ_FILE_FLAG_IMPLODE) ? "yes" : "no";
-    const char *encrypted = (flags & LIBMPQ_FILE_FLAG_ENCRYPTED) ? "yes" : "no";
-
-    if (full) {
-        printf(
-            "%10" PRIu32 " %12" PRId64 " %12" PRId64 " %12" PRId64 " %9s %4s %4s %4s  %-18s  ",
-            index, offset, sizes.packed, sizes.unpacked, savings, compressed, imploded, encrypted,
-            filename
-        );
-    } else {
-        if (separate) {
-            printf("\n");
-        }
-        printf("file number:\t\t\t%" PRIu32 "/%" PRIu32 "\n", index, count);
-        printf("file offset in archive:\t\t%" PRId64 " bytes\n", offset);
-        printf("file packed size:\t\t%" PRId64 " bytes\n", sizes.packed);
-        printf("file unpacked size:\t\t%" PRId64 " bytes\n", sizes.unpacked);
-        printf("file savings:\t\t\t%s\n", savings);
-        printf("file compressed:\t\t%s\n", compressed);
-        printf("file imploded:\t\t\t%s\n", imploded);
-        printf("file encrypted:\t\t\t%s\n", encrypted);
-        printf("file name:\t\t\t%s\n", filename);
-        printf("resolved name:\t\t\t");
-    }
-    mpq_list__print_name(mpq_list__listfile_name(names, index));
     return true;
 }
 
-/* Reuse the caller's archive handle for every selection, including repeated indexes. */
+/* Use the same rule beneath the column headings and after the final row. */
+static const char table_separator[] =
+    "----- ---------- ---------- ------------ ---------- -------- --------------";
+
+/* Emit the shared listing header with the count of all members in the archive. */
+static void
+mpq_list__print_header(const char *path, uint32_t version, uint32_t count)
+{
+    fputs("Archive: ", stdout);
+    mpq_cli__print_escaped(path);
+    printf(
+        "\n"
+        "Format: MPQ v%" PRIu32 "\n"
+        "Members: %" PRIu32 "\n\n"
+        "%5s %10s %10s %12s %10s %-8s %s\n",
+        version, count, "Index", "Offset (B)", "Packed (B)", "Unpacked (B)", "Savings", "Flags",
+        "Filename"
+    );
+    puts(table_separator);
+}
+
+/* Write a validated row incrementally. Widths are minima, and the final filename is unbounded. */
+static void
+mpq_list__print_member(uint32_t index, const mpq_list_member_s *member, const char *filename)
+{
+    char savings[MPQ_INFO_SAVINGS_SIZE];
+    char flags[sizeof(member_flags) / sizeof(*member_flags) + 1];
+    mpq_info__savings(&member->sizes, savings);
+    mpq_list__format_flags(member->flags, flags);
+
+    printf(
+        "%5" PRIu32 " %10" PRId64 " %10" PRId64 " %12" PRId64 " %10s %-8s ", index, member->offset,
+        member->sizes.packed, member->sizes.unpacked, savings, flags
+    );
+    mpq_cli__print_escaped(filename);
+    putchar('\n');
+}
+
+/*
+ * Stream selections in request order, retaining duplicates. Print the header once the
+ * first row is ready (or immediately for a valid empty archive).
+ */
 static bool
 mpq_list__list_members(
     mpq_cli_context_s context, const mpq_cli_request_s *request, mpq_archive_s *archive,
-    uint32_t count, mpq_info_sizes_s *totals, const mpq_listfile_s *names
+    uint32_t version, uint32_t count, mpq_list_totals_s *totals, const mpq_listfile_s *names
 )
 {
     bool full = request->index_count == 0;
-    if (full) {
-        printf(
-            "%10s %12s %12s %12s %9s %4s %4s %4s  %-18s  %s\n", "Index", "Offset (B)", "Packed (B)",
-            "Unpacked (B)", "Savings", "Cmp", "Imp", "Enc", "Filename", "Name"
-        );
+    size_t selections = full ? count : request->index_count;
+    if (selections == 0) {
+        mpq_list__print_header(context.archive, version, count);
     }
 
-    /* Use request order for explicit indexes, including duplicate selections. */
-    size_t selections = full ? count : request->index_count;
     for (size_t i = 0; i < selections; i++) {
         uint32_t index = full ? (uint32_t)i : request->indexes[i];
         context.index = &index;
@@ -856,11 +863,49 @@ mpq_list__list_members(
                 context.archive, index
             );
         }
-        if (!mpq_list__list_member(&context, archive, count, full, i != 0, totals, names)) {
+
+        mpq_list_member_s member;
+        if (!mpq_list__read_member(&context, archive, &totals->sizes, &member)) {
             return false;
         }
+
+        /* Determine resolution from the mapping, even if its spelling matches the fallback. */
+        const char *name = mpq_list__listfile_name(names, index);
+        char fallback[MPQ_GENERATED_FILENAME_SIZE];
+        if (name == NULL && !mpq_extract__file_name(index, fallback, sizeof(fallback))) {
+            mpq_cli__error(&context, "cannot generate member filename");
+            return false;
+        }
+
+        if (i == 0) {
+            mpq_list__print_header(context.archive, version, count);
+        }
+        mpq_list__print_member(index, &member, name != NULL ? name : fallback);
+
+        /* The counters never exceed selections. Both byte additions were checked above. */
+        totals->listed = i + 1;
+        if (name != NULL) {
+            totals->resolved++;
+        }
+        totals->sizes.packed += member.sizes.packed;
+        totals->sizes.unpacked += member.sizes.unpacked;
     }
     return true;
+}
+
+/* Close the table and report totals only after all rows and archive closure succeed. */
+static void
+mpq_list__print_summary(const mpq_list_totals_s *totals)
+{
+    char savings[MPQ_INFO_SAVINGS_SIZE];
+    mpq_info__savings(&totals->sizes, savings);
+    puts(table_separator);
+    printf(
+        "\n"
+        "Summary: %zu members listed, %zu names resolved\n"
+        "Storage: %" PRId64 " packed bytes, %" PRId64 " unpacked bytes, %s savings\n",
+        totals->listed, totals->resolved, totals->sizes.packed, totals->sizes.unpacked, savings
+    );
 }
 
 /*
@@ -884,32 +929,28 @@ mpq_list__run(const char *program, const mpq_cli_request_s *request)
     }
 
     uint32_t count;
-    mpq_info_sizes_s totals = { 0 };
+    uint32_t version;
+    mpq_list_totals_s totals = { 0 };
     mpq_listfile_s *names = NULL;
 
     /* Finish external and internal listfile processing before printing any rows. */
     bool success =
+        mpq_cli__library_ok(
+            &context, "obtain archive version", libmpq__archive_version(archive, &version)
+        ) &&
         mpq_cli__library_ok(
             &context, "obtain archive member count", libmpq__archive_files(archive, &count)
         ) &&
         mpq_list__listfile_load(
             &names, &context, archive, count, request->listfiles, request->listfile_count
         ) &&
-        mpq_list__list_members(context, request, archive, count, &totals, names);
+        mpq_list__list_members(context, request, archive, version, count, &totals, names);
     mpq_list__listfile_free(names);
     int32_t close_status = libmpq__archive_close(archive);
     if (!success || !mpq_cli__library_ok(&context, "close archive", close_status)) {
         return MPQ_CLI_FAILURE;
     }
 
-    /* A successful listing totals exactly the rows printed, including repeated selections. */
-    char savings[MPQ_INFO_SAVINGS_SIZE];
-    mpq_info__savings(&totals, savings);
-    printf(
-        "\n%s totals: %zu listed, %" PRId64 " packed bytes, %" PRId64
-        " unpacked bytes, %s savings\n",
-        full ? "Archive member" : "Selection", full ? (size_t)count : request->index_count,
-        totals.packed, totals.unpacked, savings
-    );
+    mpq_list__print_summary(&totals);
     return MPQ_CLI_SUCCESS;
 }
