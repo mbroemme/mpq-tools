@@ -64,10 +64,18 @@ may precede any command, including a request for command help.
 .B mpq info
 .RI [ OPTIONS "] " ARCHIVE...
 .PP
-Show each archive's format version, start offset in the backing file, member
-count, aggregate sizes and savings. Supply one or more paths in the desired
-order. Processing continues after individual failures. Successful blocks
-retain their original operand numbers.
+Report each archive's format, start offset in the backing file and member
+count on one line. The Storage line shows aggregate packed and unpacked
+member sizes and savings. Packed member sizes include applicable member
+sector tables and exclude archive headers and archive-level tables.
+For MPQ v4, a separate line reports the raw MD5 chunk size in bytes or
+.B Disabled
+if the size is zero. This storage setting does not indicate checksum
+verification.
+.PP
+Supply one or more paths in the desired order. Processing continues after
+individual failures. Successful blocks follow archive closure and retain
+their original operand numbers.
 .TP
 .BR \-h ", " \-\-help
 Show command help. Use alone after the command.
@@ -75,11 +83,15 @@ Show command help. Use alone after the command.
 .B mpq list
 .RI [ OPTIONS "] " ARCHIVE
 .PP
-List members of one archive. Show numeric indexes, archive-relative offsets
-in bytes, packed and unpacked sizes, savings, and compression, implode and
-encryption flags. Totals after a successful listing include each displayed
-member, counting repeated selections. Processing stops at the first
-operational failure.
+List members of one archive in the same table for full and explicit
+selections. The heading gives the archive format and full member count.
+The table shows numeric indexes, archive-relative offsets in bytes,
+packed and unpacked sizes, savings, positional storage flags and a single
+Filename column. Processing stops at the first operational failure.
+After a successful archive close, a separator closes the table. The
+Summary line counts displayed rows and rows with resolved candidates.
+The Storage line reports packed and unpacked byte totals and aggregate
+savings. Repeated selections contribute to both counts and size totals.
 .TP
 .BR \-h ", " \-\-help
 Show command help. Use alone after the command.
@@ -107,8 +119,6 @@ NUL bytes are rejected. External listfiles strip an initial UTF-8 BOM and
 reject UTF-16 BOMs. Other filename bytes, including whitespace, case,
 separators and semicolons, are preserved.
 .PP
-.B Internal listfile
-.PP
 The archive's exact neutral
 .B (listfile)
 (locale 0, platform 0) is read automatically after explicit files.
@@ -117,14 +127,36 @@ A missing neutral listfile is silently skipped. An ambiguous, malformed
 or unreadable internal listfile is reported and its names are discarded.
 Listing continues. Allocation and mapping failures fail the command.
 .PP
-.B Display names
+Filename shows the first resolved candidate in listfile and line order,
+giving explicit files precedence. A candidate may differ from the original
+archive filename. Unresolved members show a generated fallback such as
+.BR file000000.bin .
+A resolved candidate with the same spelling still counts as resolved.
+Numeric extraction always uses the generated filename.
 .PP
-Name shows the first resolved candidate for a member in resource and line
-order, giving explicit files precedence. A candidate may differ from the
-original archive filename. Unresolved members show a hyphen. Control and
-non-ASCII bytes appear as \exHH, literal backslashes are doubled, and a
-literal single hyphen appears as \ex2D. Filename shows the generated
-extraction filename.
+In archive headings and listed filenames, control and non-ASCII bytes
+appear as \exHH with uppercase hexadecimal digits. Literal backslashes
+are doubled, and a lone hyphen appears as \ex2D.
+.PP
+The Flags column uses eight fixed positions:
+.B C
+(compressed),
+.B I
+(imploded),
+.B E
+(encrypted),
+.B K
+(adjusted encryption key),
+.B S
+(single-unit storage),
+.B P
+(patch entry),
+.B D
+(deletion marker) and
+.B R
+(sector checksums).
+Unset properties appear as hyphens.
+Eight hyphens indicate none of these properties are set.
 .SS extract
 .B mpq extract
 .RI [ OPTIONS "] " ARCHIVE
@@ -150,15 +182,17 @@ Quiet and global
 .B \-\-verbose
 cannot be combined.
 .PP
-.B Output and publication
-.PP
 Output names are generated from member indexes in the current working
 directory, starting with
-.BR file000000.xxx .
+.BR file000000.bin .
+The generic extension does not identify the payload type.
 Each member streams in bounded chunks into an exclusively created temporary file.
 Publication occurs after successful decoding and closure of the stream and
 output file. It replaces an existing file with the same generated name.
 A failure before publication preserves that destination.
+Successful publication prints
+.B Extracted:
+followed by the generated filename, unless quiet is enabled.
 .PP
 The directory must permit temporary file creation and publication.
 Replacement may require disk space for both old and new content.

@@ -155,16 +155,22 @@ to suppress successful extraction notices. Quiet and verbose are
 mutually exclusive. Repeating either option is allowed.
 Requested data, help, and version go to stdout. Diagnostics go to stderr.
 
-`mpq info` reports the archive format version, its start offset in the
-backing file, the member count, and total packed and unpacked member bytes.
-Packed bytes measure stored member data, including applicable sector
-tables. Unpacked bytes measure logical member data. The packed total
-excludes archive headers and archive-level tables.
+`mpq info` reports the format, start offset in the backing file, and
+member count on one line. The Storage line reports total packed and
+unpacked member bytes and savings. Packed bytes include applicable member
+sector tables and exclude archive headers and archive-level tables.
+Unpacked bytes measure logical member data. For MPQ v4, a separate line
+shows the raw MD5 chunk size or `Disabled`. This is a storage setting
+and does not indicate checksum verification.
 
-`mpq list` shows each member's index, byte offset relative to the archive
-start, packed and unpacked sizes, savings, stored compression, implode and
-encryption flags, and generated extraction filename. Listing totals cover
-the members shown, counting repeated selections each time. Savings is
+`mpq list` uses the same table for all selections. It shows each member's
+index, byte offset relative to the archive start, packed and unpacked
+sizes, savings, storage flags, and filename. The Flags column uses eight
+fixed positions in CIEKSPDR order. Unset properties appear as hyphens.
+See the manual for flag meanings. Successful listings close the table
+with a separator, followed by Summary and Storage lines for member and
+resolved-name counts, byte totals, and savings.
+Counts and byte totals include repeated selections. Savings is
 `100 * (1 - packed / unpacked)`, calculated from total bytes for aggregates.
 Savings is negative when packed size exceeds unpacked size and is `N/A`
 when unpacked size is zero.
@@ -187,12 +193,13 @@ malformed or unreadable internal listfile is reported and its names are
 discarded while numeric listing continues. Allocation and mapping
 failures still fail the command. Installed listfiles require explicit paths.
 
-The `Name` field shows the first resolved candidate for each member in
-resource and line order, or `-` when unresolved. A candidate may differ
-from the original archive filename. Display escapes control and
-non-ASCII bytes as `\xHH`, doubles literal backslashes, and displays a
-literal single hyphen as `\x2D`. The `Filename` field still shows the
-generated extraction filename. Extraction continues to use that name.
+The `Filename` column shows the first resolved candidate in listfile and
+line order, or a generated fallback such as `file000000.bin`. A resolved
+candidate may differ from the original archive filename. The summary
+counts a row as resolved when it has a candidate, even if the spelling
+matches the fallback. Numeric extraction always uses generated names.
+Archive headings and listed filenames escape control and non-ASCII bytes
+as `\xHH`, double literal backslashes, and show a lone hyphen as `\x2D`.
 
 ### Examples
 
@@ -209,16 +216,19 @@ mpq extract --quiet -i 0 -i 2 ../first.mpq
 ```
 
 The last command extracts the first and third members as
-`file000000.xxx` and `file000002.xxx`.
+`file000000.bin` and `file000002.bin`.
 
 ### Extraction output
 
 Extraction uses generated filenames in the current working directory,
-such as `file000000.xxx` for index 0. It streams each member into an
+such as `file000000.bin` for index 0. The generic extension does not
+identify the payload type. Extraction streams each member into an
 exclusively created temporary file and publishes it after successful decoding
 and closure of the stream and output file. Publication replaces an existing
 file with the same generated name. Failures before publication preserve
-that destination. Use a fresh output directory for each archive.
+that destination. Unless quiet is enabled, successful publication prints
+`Extracted:` followed by the generated filename. Use a fresh output
+directory for each archive.
 
 The directory must permit temporary file creation and publication, and
 replacement can require space for both old and new content. On POSIX the
