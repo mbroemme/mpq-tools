@@ -88,14 +88,15 @@ mpq_help__extract(const char *program)
         "Usage: %s extract [OPTIONS] ARCHIVE\n"
         "\n"
         "Extract archive members to the current directory.\n"
+        "All members are extracted unless a selection is specified.\n"
         "\n"
         "Options:\n"
         "  -h, --help           Show help\n"
         "  -i, --index INDEX    Select a member by zero-based index.\n"
+        "                       Repeat to select multiple members.\n"
         "  -n, --name NAME      Select a member by archive name.\n"
-        "                       Repeat or mix selectors in request order.\n"
-        "                       Default: all members.\n"
-        "      --listfile PATH  Supply names for encrypted numeric selections.\n"
+        "                       Repeat to select multiple members.\n"
+        "      --listfile PATH  Supply names for encrypted member extraction.\n"
         "                       Repeat to supply multiple listfiles.\n"
         "  -q, --quiet          Suppress successful extraction notices\n",
         program

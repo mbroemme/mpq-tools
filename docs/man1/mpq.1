@@ -163,17 +163,50 @@ Eight hyphens indicate none of these properties are set.
 .PP
 Extract members of one archive to the current directory. Processing stops
 at the first operational failure. Earlier published files remain in place.
+Repeat and mix index and name selections in the desired order. Duplicates
+are processed each time, even when different selectors identify the same
+member. With neither selector, extraction visits all members in index order,
+including when external listfiles are supplied.
 .TP
 .BR \-h ", " \-\-help
 Show command help. Use alone after the command.
 .TP
 .BI "\-i " INDEX ", \-\-index " INDEX
 Select a member by its zero-based unsigned 32-bit decimal index
-(0 through 4294967295). Repeat to process selections in the given order,
-including duplicates. Omit indexes to process all members in archive order.
+(0 through 4294967295).
 Indexes refer to the opened archive and can change if it is modified or rebuilt.
 Malformed index syntax is a usage error. An index outside the archive's
 member range is an operational failure.
+.TP
+.BI "\-n " NAME ", \-\-name " NAME
+Select by literal archive name. Quote shell metacharacters to preserve the
+argument bytes. Lookup follows libmpq's archive-specific rules for case and
+separators, which can differ between classic and HET/BET archives.
+A missing name fails extraction. A name identifying distinct member numbers
+is ambiguous; use
+.B \-\-index
+to choose the intended member. Multiple identities for one member number
+are accepted when its selected locale and platform resolve back to that
+number. Zero is an exact value for either field. Keep the backing archive
+stable: verifying the identity and opening its stream are separate operations.
+.TP
+.BI "\-\-listfile " PATH
+Supply names for encrypted member extraction. Repeat to read external
+listfiles in request order, followed by the exact neutral internal
+.B (listfile)
+(locale 0, platform 0), if present. Direct name selection needs no listfile.
+Extract loads this map only when an external listfile is requested.
+The listfile format and spelling rules are described under
+.BR list .
+An explicit resource failure stops extraction before any file is published.
+An optional internal-source failure discards its candidates and retains
+external mappings. Allocation and mapping errors are fatal.
+.IP ""
+Index selection, including extract-all, first opens each member by number.
+Only a missing decryption seed permits recovery. The first retained exact
+candidate for that number must resolve back to it before one named open
+is attempted. An ordinary display match is insufficient. Without an exact
+candidate the original error stands; a failed recovery ends extraction.
 .TP
 .BR \-q ", " \-\-quiet
 Suppress successful extraction notices. Errors remain visible.
@@ -183,8 +216,11 @@ Quiet and global
 cannot be combined.
 .PP
 Output names are generated from member indexes in the current working
-directory, starting with
+directory using at least six decimal digits, starting with
 .BR file000000.bin .
+For example, selecting large.bin at index 1 produces file000001.bin.
+Archive names never become output paths. A later selection of the same
+member can replace its destination again.
 The generic extension does not identify the payload type.
 Each member streams in bounded chunks into an exclusively created temporary file.
 Publication occurs after successful decoding and closure of the stream and
@@ -248,6 +284,15 @@ $ mpq extract \-i 7 archive.mpq
 
 # Extract without successful extraction notices
 $ mpq extract \-\-quiet archive.mpq
+
+# Extract a member selected by archive name
+$ mpq extract \-\-name large.bin archive.mpq
+
+# Extract members selected by index and name
+$ mpq extract \-i 7 \-n large.bin archive.mpq
+
+# Supply names for encrypted member extraction
+$ mpq extract \-i 1 \-\-listfile names.txt archive.mpq
 .fi
 .SH AUTHOR
 The mpq-tools project is maintained by

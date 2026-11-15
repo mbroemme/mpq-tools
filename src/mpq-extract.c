@@ -286,8 +286,7 @@ mpq_extract__resolve(
         mpq_cli__name_error_prefix(context, name);
         fprintf(
             stderr,
-            "ambiguous member name; select by index (matches include %" PRIu32 " and %" PRIu32
-            ")\n",
+            "ambiguous member name; use --index (matches include %" PRIu32 " and %" PRIu32 ")\n",
             match->identity.file_number, other
         );
         return false;

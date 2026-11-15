@@ -30,7 +30,7 @@ Battle.net Edition, Warcraft III, and World of Warcraft.
 * Display archive and member metadata, including format version, offsets,
   member counts, sizes, and storage flags.
 * List and extract all archive members or individually selected members
-  using zero-based numeric indexes.
+  by zero-based index. Extract can also select members by archive name.
 * Extract compressed and encrypted members through libmpq, subject to the
   available decryption context.
 * Stream archive members without requiring a complete member buffer in
@@ -145,9 +145,21 @@ between the option and its argument.
 For `list` and `extract`, use `-i INDEX` or `--index INDEX`
 with an unsigned 32-bit decimal index. Index 0 selects the first
 member and matches its displayed index. Repeat the option to process
-indexes in the given order, including duplicates. Omit indexes to process
-all members in archive order. Indexes refer to the opened archive and may
-change if it is modified or rebuilt.
+indexes in the given order, including duplicates. Indexes can change if
+the archive is rebuilt. Without selectors, both commands visit all members
+in archive index order.
+
+For extraction, use `-n NAME` or `--name NAME` for a literal archive name.
+Quote shell metacharacters to pass them literally. libmpq defines lookup
+semantics for each archive format. A missing or ambiguous name fails the
+operation. Use an index to disambiguate. Repeat and mix name and index
+selectors in the desired order, including selections of the same member.
+
+Direct name selection needs no listfile. Supply `--listfile PATH` to let
+numeric extraction use names when a decryption seed is missing. External
+files are read in request order before the optional neutral internal listfile.
+They supply candidates without limiting the selected members. Recovery uses
+one verified exact candidate for the intended index.
 
 Use `--verbose` before the command for operation and selection details
 on stderr. Use `-q` or `--quiet` after `extract` and before the archive
@@ -197,7 +209,7 @@ The `Filename` column shows the first resolved candidate in listfile and
 line order, or a generated fallback such as `file000000.bin`. A resolved
 candidate may differ from the original archive filename. The summary
 counts a row as resolved when it has a candidate, even if the spelling
-matches the fallback. Numeric extraction always uses generated names.
+matches the fallback. Extraction always uses generated names.
 Archive headings and listed filenames escape control and non-ASCII bytes
 as `\xHH`, double literal backslashes, and show a lone hyphen as `\x2D`.
 
@@ -212,6 +224,8 @@ mpq --verbose list first.mpq
 
 mkdir extracted
 cd extracted
+mpq extract --name large.bin ../first.mpq
+mpq extract -i 1 --listfile ../names.txt ../first.mpq
 mpq extract --quiet -i 0 -i 2 ../first.mpq
 ```
 
@@ -221,12 +235,15 @@ The last command extracts the first and third members as
 ### Extraction output
 
 Extraction uses generated filenames in the current working directory,
-such as `file000000.bin` for index 0. The generic extension does not
+using the actual member index padded to at least six digits, such as
+`file000000.bin` for index 0. The generic extension does not
 identify the payload type. Extraction streams each member into an
 exclusively created temporary file and publishes it after successful decoding
 and closure of the stream and output file. Publication replaces an existing
 file with the same generated name. Failures before publication preserve
-that destination. Unless quiet is enabled, successful publication prints
+that destination. Repeated selections can replace it again. Earlier files
+remain published after a later failure. Unless quiet is enabled, successful
+publication prints
 `Extracted:` followed by the generated filename. Use a fresh output
 directory for each archive.
 
@@ -239,8 +256,8 @@ files behind.
 
 ## Limitations
 
-The utility provides read-only archive operations. Individual member
-selection uses numeric indexes. Archive and compression support depends
+The utility provides read-only archive operations. Archive and compression
+support depends
 on the linked libmpq. Extraction uses libmpq's public streaming interface
 in a single pass with applicable sector checks. Ordinary streaming does
 not automatically validate logical whole-file CRC32 or MD5 attributes.
