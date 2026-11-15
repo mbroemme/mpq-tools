@@ -90,11 +90,14 @@ mpq_help__extract(const char *program)
         "Extract archive members to the current directory.\n"
         "\n"
         "Options:\n"
-        "  -h, --help         Show help\n"
-        "  -i, --index INDEX  Select a member by zero-based index.\n"
-        "                     Repeat to select multiple members.\n"
-        "                     Default: all members.\n"
-        "  -q, --quiet        Suppress successful extraction notices\n",
+        "  -h, --help           Show help\n"
+        "  -i, --index INDEX    Select a member by zero-based index.\n"
+        "  -n, --name NAME      Select a member by archive name.\n"
+        "                       Repeat or mix selectors in request order.\n"
+        "                       Default: all members.\n"
+        "      --listfile PATH  Supply names for encrypted numeric selections.\n"
+        "                       Repeat to supply multiple listfiles.\n"
+        "  -q, --quiet          Suppress successful extraction notices\n",
         program
     );
 }

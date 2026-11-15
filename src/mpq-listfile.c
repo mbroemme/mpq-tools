@@ -680,8 +680,10 @@ mpq_listfile__open(
  * Find the first match for a numeric member in the finalized mapping.
  * Copy its identity and borrow the cache-owned spelling until the map is closed.
  */
-bool
-mpq_listfile__preferred(const mpq_listfile_s *mapping, uint32_t index, mpq_listfile_match_s *match)
+static bool
+mpq_listfile__find(
+    const mpq_listfile_s *mapping, uint32_t index, bool exact_only, mpq_listfile_match_s *match
+)
 {
     if (mapping == NULL) {
         return false;
@@ -698,10 +700,29 @@ mpq_listfile__preferred(const mpq_listfile_s *mapping, uint32_t index, mpq_listf
             high = mid;
         }
     }
-    if (low == mapping->match_count || mapping->matches[low].identity.file_number != index) {
-        return false;
+    for (; low < mapping->match_count && mapping->matches[low].identity.file_number == index;
+         ++low) {
+        const mpq_listfile_row_s *row = &mapping->matches[low];
+        if (!exact_only || row->exact) {
+            *match = (mpq_listfile_match_s){ row->name, row->identity, row->exact };
+            return true;
+        }
     }
-    const mpq_listfile_row_s *row = &mapping->matches[low];
-    *match = (mpq_listfile_match_s){ row->name, row->identity, row->exact };
-    return true;
+    return false;
+}
+
+/* Return the earliest display candidate, including an ordinary-only match. */
+bool
+mpq_listfile__preferred(const mpq_listfile_s *mapping, uint32_t index, mpq_listfile_match_s *match)
+{
+    return mpq_listfile__find(mapping, index, false, match);
+}
+
+/* Skip ordinary-only rows when a reader needs a tuple it can revalidate. */
+bool
+mpq_listfile__preferred_exact(
+    const mpq_listfile_s *mapping, uint32_t index, mpq_listfile_match_s *match
+)
+{
+    return mpq_listfile__find(mapping, index, true, match);
 }

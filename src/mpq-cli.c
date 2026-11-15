@@ -94,7 +94,7 @@ mpq_cli__is_quiet(const char *token)
     return strcmp(token, "-q") == 0 || strcmp(token, "--quiet") == 0;
 }
 
-/* Recognize only the list option and its supported attached-value form. */
+/* Recognize only the listfile option and its supported attached-value form. */
 static bool
 mpq_cli__is_listfile(const char *token)
 {
@@ -108,6 +108,14 @@ mpq_cli__is_index(const char *token)
 {
     return strcmp(token, "-i") == 0 || strcmp(token, "--index") == 0 ||
            strncmp(token, "--index=", sizeof("--index=") - 1) == 0;
+}
+
+/* Recognize the extract-only name selector without interpreting its archive bytes. */
+static bool
+mpq_cli__is_name(const char *token)
+{
+    return strcmp(token, "-n") == 0 || strcmp(token, "--name") == 0 ||
+           strncmp(token, "--name=", sizeof("--name=") - 1) == 0;
 }
 
 /* Accept only unsigned decimal syntax and check each digit before accumulation. */
@@ -188,7 +196,10 @@ mpq_cli__parse_listfile(
             parsed->listfiles = malloc((size_t)remaining * sizeof(*parsed->listfiles));
         }
         if (parsed->listfiles == NULL) {
-            fprintf(stderr, "%s list: cannot allocate listfile paths\n", program);
+            fprintf(
+                stderr, "%s %s: cannot allocate listfile paths\n", program,
+                mpq_cli__command_name(parsed->command)
+            );
             return MPQ_CLI_FAILURE;
         }
     }
@@ -242,8 +253,10 @@ mpq_cli__parse_command(
             continue;
         }
         if (mpq_cli__is_listfile(token)) {
-            if (command != MPQ_CLI_LIST) {
-                return mpq_cli__usage_error(program, command, "option applies only to list", token);
+            if (command == MPQ_CLI_INFO) {
+                return mpq_cli__usage_error(
+                    program, command, "option applies only to list and extract", token
+                );
             }
             enum mpq_cli_status status =
                 mpq_cli__parse_listfile(program, argc, argv, &position, parsed);
@@ -253,10 +266,12 @@ mpq_cli__parse_command(
             continue;
         }
 
-        int remaining = argc - position;
-        const char *value;
-        if (!mpq_cli__is_index(token)) {
+        bool named = mpq_cli__is_name(token);
+        if (!named && !mpq_cli__is_index(token)) {
             return mpq_cli__usage_error(program, command, "unknown command option", token);
+        }
+        if (named && command != MPQ_CLI_EXTRACT) {
+            return mpq_cli__usage_error(program, command, "option applies only to extract", token);
         }
         if (command == MPQ_CLI_INFO) {
             return mpq_cli__usage_error(
@@ -264,37 +279,45 @@ mpq_cli__parse_command(
             );
         }
 
-        /* An attached value belongs to this index option, even if it is empty. */
-        if (strncmp(token, "--index=", sizeof("--index=") - 1) == 0) {
-            value = token + sizeof("--index=") - 1;
+        /* Consume literal option-looking values, reserving a separate -- as the marker. */
+        int remaining = argc - position;
+        const char *value = strchr(token, '=');
+        if (value != NULL) {
+            value++;
         } else {
-            if (position == argc - 1 || strcmp(argv[position + 1], "--") == 0) {
-                return mpq_cli__usage_error(program, command, "option requires an index", token);
+            if (remaining == 1 || strcmp(argv[position + 1], "--") == 0) {
+                return mpq_cli__usage_error(
+                    program, command, named ? "option requires a name" : "option requires an index",
+                    token
+                );
             }
             value = argv[++position];
         }
 
-        uint32_t index;
-
-        /* The opened archive's member count determines the valid range at execution time. */
-        if (!mpq_cli__parse_index(value, &index)) {
+        mpq_cli_selector_s selector = { .kind = named ? MPQ_CLI_NAME : MPQ_CLI_INDEX };
+        if (named) {
+            if (*value == '\0') {
+                return mpq_cli__usage_error(program, command, "empty member name", token);
+            }
+            selector.value.name = value;
+        } else if (!mpq_cli__parse_index(value, &selector.value.index)) {
             return mpq_cli__usage_error(program, command, "invalid index", value);
         }
-        if (parsed->indexes == NULL) {
 
-            /* Each remaining token can contribute at most one index. */
-            if ((uintmax_t)remaining <= SIZE_MAX / sizeof(*parsed->indexes)) {
-                parsed->indexes = malloc((size_t)remaining * sizeof(*parsed->indexes));
+        /* Each remaining token contributes at most one selector, including attached forms. */
+        if (parsed->selectors == NULL) {
+            if ((uintmax_t)remaining <= SIZE_MAX / sizeof(*parsed->selectors)) {
+                parsed->selectors = malloc((size_t)remaining * sizeof(*parsed->selectors));
             }
-            if (parsed->indexes == NULL) {
+            if (parsed->selectors == NULL) {
                 fprintf(
-                    stderr, "%s %s: cannot allocate index selection\n", program,
-                    mpq_cli__command_name(command)
+                    stderr, "%s %s: cannot allocate %s selection\n", program,
+                    mpq_cli__command_name(command), named ? "name" : "index"
                 );
                 return MPQ_CLI_FAILURE;
             }
         }
-        parsed->indexes[parsed->index_count++] = index;
+        parsed->selectors[parsed->selector_count++] = selector;
     }
 
     /* Options never resume after the first operand. The marker makes every operand literal. */
@@ -327,7 +350,7 @@ mpq_cli__parse_command(
 static void
 mpq_cli__clear(mpq_cli_request_s *request)
 {
-    free(request->indexes);
+    free(request->selectors);
     free(request->listfiles);
     *request = (mpq_cli_request_s){ 0 };
 }
@@ -362,7 +385,8 @@ mpq_cli__parse(const char *program, int argc, char *const argv[], mpq_cli_reques
             return mpq_cli__usage_error(
                 program, MPQ_CLI_NO_COMMAND, "option applies only to extract", token
             );
-        } else if (mpq_cli__is_index(token) || mpq_cli__is_listfile(token)) {
+        } else if (mpq_cli__is_index(token) || mpq_cli__is_name(token) ||
+                   mpq_cli__is_listfile(token)) {
             return mpq_cli__usage_error(
                 program, MPQ_CLI_NO_COMMAND, "command option must follow its command", token
             );
@@ -447,25 +471,42 @@ mpq_cli__library_ok(const mpq_cli_context_s *context, const char *operation, int
 /*
  * Escape filename and archive label bytes without changing the operand or stored name.
  * Use uppercase byte escapes outside printable ASCII and for a lone hyphen.
- * The caller supplies any suffix. The final stdout check handles write errors.
+ * Send the same byte representation to either the listing or diagnostic stream.
  */
-void
-mpq_cli__print_escaped(const char *label)
+static void
+mpq_cli__write_escaped(FILE *output, const char *label)
 {
     if (label[0] == '-' && label[1] == '\0') {
-        printf("\\x%02X", (unsigned int)'-');
+        fprintf(output, "\\x%02X", (unsigned int)'-');
         return;
     }
 
     for (const unsigned char *byte = (const unsigned char *)label; *byte != 0; ++byte) {
         if (*byte == '\\') {
-            fputs("\\\\", stdout);
+            fputs("\\\\", output);
         } else if (*byte < 0x20 || *byte > 0x7e) {
-            printf("\\x%02X", (unsigned int)*byte);
+            fprintf(output, "\\x%02X", (unsigned int)*byte);
         } else {
-            putchar(*byte);
+            fputc(*byte, output);
         }
     }
+}
+
+/* Write one label on stdout, leaving its suffix and final flush to the caller. */
+void
+mpq_cli__print_escaped(const char *label)
+{
+    mpq_cli__write_escaped(stdout, label);
+}
+
+/* Keep candidate bytes out of the diagnostic syntax and leave room for the reason. */
+void
+mpq_cli__name_error_prefix(const mpq_cli_context_s *context, const char *name)
+{
+    mpq_cli__error_prefix(context);
+    fputs("name '", stderr);
+    mpq_cli__write_escaped(stderr, name);
+    fputs("': ", stderr);
 }
 
 /*

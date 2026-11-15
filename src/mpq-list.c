@@ -159,14 +159,14 @@ mpq_list__list_members(
     uint32_t version, uint32_t count, mpq_list_totals_s *totals, const mpq_listfile_s *names
 )
 {
-    bool full = request->index_count == 0;
-    size_t selections = full ? count : request->index_count;
+    bool full = request->selector_count == 0;
+    size_t selections = full ? count : request->selector_count;
     if (selections == 0) {
         mpq_list__print_header(context.archive, version, count);
     }
 
     for (size_t i = 0; i < selections; i++) {
-        uint32_t index = full ? (uint32_t)i : request->indexes[i];
+        uint32_t index = full ? (uint32_t)i : request->selectors[i].value.index;
         context.index = &index;
         if (index >= count) {
             mpq_cli__error(&context, "out of range");
@@ -232,7 +232,7 @@ enum mpq_cli_status
 mpq_list__run(const char *program, const mpq_cli_request_s *request)
 {
     const char *path = request->archives[0];
-    bool full = request->index_count == 0;
+    bool full = request->selector_count == 0;
     if (request->verbose) {
         fprintf(
             stderr, "%s list: '%s': listing %s members\n", program, path, full ? "all" : "selected"

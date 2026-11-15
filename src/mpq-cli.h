@@ -44,7 +44,24 @@ enum mpq_cli_status
     MPQ_CLI_USAGE = 2
 };
 
-/* Paths borrow argv strings. The request owns the index and listfile vectors. */
+enum mpq_cli_selector_kind
+{
+    MPQ_CLI_INDEX,
+    MPQ_CLI_NAME
+};
+
+/* A name borrows its original argv bytes for the lifetime of the request. */
+typedef struct mpq_cli_selector
+{
+    enum mpq_cli_selector_kind kind;
+    union
+    {
+        uint32_t index;
+        const char *name;
+    } value;
+} mpq_cli_selector_s;
+
+/* The request owns the ordered selector and listfile vectors. Paths borrow argv strings. */
 typedef struct mpq_cli_request
 {
     enum mpq_cli_command command;
@@ -53,8 +70,8 @@ typedef struct mpq_cli_request
     bool verbose;
     char *const *archives;
     size_t archive_count;
-    uint32_t *indexes;
-    size_t index_count;
+    mpq_cli_selector_s *selectors;
+    size_t selector_count;
     const char **listfiles;
     size_t listfile_count;
 } mpq_cli_request_s;
@@ -70,6 +87,9 @@ typedef struct mpq_cli_context
 
 /* Start a diagnostic line for the borrowed archive and optional member context. */
 void mpq_cli__error_prefix(const mpq_cli_context_s *context);
+
+/* Start a contextual diagnostic about an untrusted archive name, escaped on stderr. */
+void mpq_cli__name_error_prefix(const mpq_cli_context_s *context, const char *name);
 
 /* Write a complete diagnostic line to stderr. */
 void mpq_cli__error(const mpq_cli_context_s *context, const char *message);

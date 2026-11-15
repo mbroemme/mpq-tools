@@ -54,6 +54,8 @@
 
 #include <libmpq/mpq.h>
 
+#include "mpq-listfile.h"
+
 /*
  * Format the index with a minimum of six decimal digits in caller storage.
  * Listing and extraction share this spelling for display and publication.
@@ -233,10 +235,122 @@ mpq_extract__copy_stream(
     }
 }
 
+/*
+ * Enumerate strict identities for the original spelling. Aliases of the first index
+ * share a payload. Retain two distinct indices for bounded ambiguity diagnostics.
+ */
+static bool
+mpq_extract__resolve(
+    const mpq_cli_context_s *context, mpq_archive_s *archive, uint32_t count, const char *name,
+    mpq_listfile_match_s *match
+)
+{
+    uint32_t other = 0;
+    bool ambiguous = false;
+    for (uint32_t ordinal = 0;; ++ordinal) {
+        mpq_file_identity_s identity;
+        int32_t status = libmpq__file_identity(archive, name, ordinal, &identity);
+        if (status == LIBMPQ_ERROR_EXIST) {
+            if (ordinal == 0) {
+                mpq_cli__name_error_prefix(context, name);
+                fputs("no matching member identity\n", stderr);
+                return false;
+            }
+            break;
+        }
+        if (!mpq_cli__library_ok(context, "enumerate member name identities", status)) {
+
+            /* FORMAT also covers indistinguishable tuples, for which there is no safe first hit. */
+            if (status == LIBMPQ_ERROR_FORMAT) {
+                mpq_cli__name_error_prefix(context, name);
+                fputs("use --index to select a known member number\n", stderr);
+            }
+            return false;
+        }
+        if (identity.file_number >= count) {
+            mpq_cli__error(context, "name identity member index is out of range");
+            return false;
+        }
+        if (ordinal == 0) {
+            *match = (mpq_listfile_match_s){ name, identity, true };
+        } else if (!ambiguous && identity.file_number != match->identity.file_number) {
+            other = identity.file_number;
+            ambiguous = true;
+        }
+        if (ordinal == UINT32_MAX) {
+            mpq_cli__error(context, "member identity ordinal exceeds the supported range");
+            return false;
+        }
+    }
+    if (ambiguous) {
+        mpq_cli__name_error_prefix(context, name);
+        fprintf(
+            stderr,
+            "ambiguous member name; select by index (matches include %" PRIu32 " and %" PRIu32
+            ")\n",
+            match->identity.file_number, other
+        );
+        return false;
+    }
+    return true;
+}
+
+/*
+ * Verify the tuple on the same stable archive before supplying its raw spelling as
+ * decryption context. The reader has no atomic index-and-name stream opener.
+ */
+static bool
+mpq_extract__open_exact(
+    const mpq_cli_context_s *context, mpq_archive_s *archive, const mpq_listfile_match_s *match,
+    mpq_stream_s **stream
+)
+{
+    uint32_t resolved;
+    int32_t status = libmpq__file_number_from_identity(
+        archive, match->name, match->identity.locale, match->identity.platform, &resolved
+    );
+    if (!mpq_cli__library_ok(context, "verify exact member identity", status)) {
+        return false;
+    }
+    if (resolved != *context->index) {
+        mpq_cli__error(context, "exact member identity resolves to a different index");
+        return false;
+    }
+    return mpq_cli__library_ok(
+        context, "open exact named member stream",
+        libmpq__stream_open_name_identity(
+            archive, match->name, match->identity.locale, match->identity.platform, stream
+        )
+    );
+}
+
+/*
+ * Explicit names open by verified tuple. Numeric opens can recover only from an
+ * unknown key and only with the first retained exact spelling in a requested map.
+ */
+static bool
+mpq_extract__open_stream(
+    const mpq_cli_context_s *context, mpq_archive_s *archive, const mpq_listfile_match_s *named,
+    const mpq_listfile_s *map, mpq_stream_s **stream
+)
+{
+    if (named != NULL) {
+        return mpq_extract__open_exact(context, archive, named, stream);
+    }
+    int32_t status = libmpq__stream_open(archive, *context->index, stream);
+    mpq_listfile_match_s candidate;
+    if (status == LIBMPQ_ERROR_DECRYPT &&
+        mpq_listfile__preferred_exact(map, *context->index, &candidate)) {
+        return mpq_extract__open_exact(context, archive, &candidate, stream);
+    }
+    return mpq_cli__library_ok(context, "open member stream", status);
+}
+
 /* Stream to an owned temporary so an incomplete extraction leaves the destination intact. */
 static bool
 mpq_extract__extract_file(
-    const mpq_cli_context_s *context, mpq_archive_s *archive, uint8_t *buffer, bool quiet
+    const mpq_cli_context_s *context, mpq_archive_s *archive, const mpq_listfile_match_s *named,
+    const mpq_listfile_s *map, uint8_t *buffer, bool quiet
 )
 {
     char filename[MPQ_GENERATED_FILENAME_SIZE];
@@ -246,9 +360,7 @@ mpq_extract__extract_file(
     }
 
     mpq_stream_s *stream;
-    if (!mpq_cli__library_ok(
-            context, "open member stream", libmpq__stream_open(archive, *context->index, &stream)
-        )) {
+    if (!mpq_extract__open_stream(context, archive, named, map, &stream)) {
         return false;
     }
 
@@ -300,15 +412,31 @@ mpq_extract__extract_file(
 static bool
 mpq_extract__members(
     mpq_cli_context_s context, const mpq_cli_request_s *request, mpq_archive_s *archive,
-    uint32_t count
+    uint32_t count, const mpq_listfile_s *map
 )
 {
-    bool all = request->index_count == 0;
+    bool all = request->selector_count == 0;
     uint8_t *buffer = NULL;
     bool success = true;
-    size_t selections = all ? count : request->index_count;
+    size_t selections = all ? count : request->selector_count;
     for (size_t i = 0; i < selections; i++) {
-        uint32_t index = all ? (uint32_t)i : request->indexes[i];
+        uint32_t index = (uint32_t)i;
+        mpq_listfile_match_s match;
+        const mpq_listfile_match_s *named = NULL;
+        context.index = NULL;
+        if (!all) {
+            const mpq_cli_selector_s *selector = &request->selectors[i];
+            if (selector->kind == MPQ_CLI_NAME) {
+                if (!mpq_extract__resolve(&context, archive, count, selector->value.name, &match)) {
+                    success = false;
+                    break;
+                }
+                index = match.identity.file_number;
+                named = &match;
+            } else {
+                index = selector->value.index;
+            }
+        }
         context.index = &index;
         if (index >= count) {
             mpq_cli__error(&context, "out of range");
@@ -333,7 +461,7 @@ mpq_extract__members(
                 context.archive, index
             );
         }
-        if (!mpq_extract__extract_file(&context, archive, buffer, request->quiet)) {
+        if (!mpq_extract__extract_file(&context, archive, named, map, buffer, request->quiet)) {
             success = false;
             break;
         }
@@ -343,7 +471,7 @@ mpq_extract__members(
 }
 
 /*
- * Own archive, dispatch numeric extraction, and close once. Preserve the first failure
+ * Own the archive and any explicitly requested map until extraction ends. Preserve failure
  * status.
  */
 enum mpq_cli_status
@@ -353,7 +481,7 @@ mpq_extract__run(const char *program, const mpq_cli_request_s *request)
     if (request->verbose) {
         fprintf(
             stderr, "%s extract: '%s': extracting %s members\n", program, path,
-            request->index_count == 0 ? "all" : "selected"
+            request->selector_count == 0 ? "all" : "selected"
         );
     }
     mpq_cli_context_s context = { program, request->command, path, NULL };
@@ -363,11 +491,17 @@ mpq_extract__run(const char *program, const mpq_cli_request_s *request)
     }
 
     uint32_t count;
+    mpq_listfile_s *map = NULL;
     bool success =
         mpq_cli__library_ok(
             &context, "obtain archive member count", libmpq__archive_files(archive, &count)
         ) &&
-        mpq_extract__members(context, request, archive, count);
+        (request->listfile_count == 0 ||
+         mpq_listfile__open(
+             &map, &context, archive, count, request->listfiles, request->listfile_count
+         )) &&
+        mpq_extract__members(context, request, archive, count, map);
+    mpq_listfile__close(map);
     int32_t close_status = libmpq__archive_close(archive);
     if (!success || !mpq_cli__library_ok(&context, "close archive", close_status)) {
         return MPQ_CLI_FAILURE;

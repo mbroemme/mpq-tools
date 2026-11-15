@@ -52,6 +52,11 @@ bool mpq_listfile__open(
 bool
 mpq_listfile__preferred(const mpq_listfile_s *mapping, uint32_t index, mpq_listfile_match_s *match);
 
+/* Borrow the earliest exact candidate on the same terms as preferred; recheck before opening. */
+bool mpq_listfile__preferred_exact(
+    const mpq_listfile_s *mapping, uint32_t index, mpq_listfile_match_s *match
+);
+
 /* Close the mapping and release every owned spelling. Accept NULL. */
 void mpq_listfile__close(mpq_listfile_s *mapping);
 
