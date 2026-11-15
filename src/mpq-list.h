@@ -24,9 +24,6 @@
 
 #include "mpq-cli.h"
 
-/* Both resource readers use bounded chunks with independently growing candidates. */
-#define MPQ_LIST_LISTFILE_CHUNK_SIZE 4096
-
 /* Borrow a validated single-archive request through listing and resource cleanup. */
 enum mpq_cli_status mpq_list__run(const char *program, const mpq_cli_request_s *request);
 

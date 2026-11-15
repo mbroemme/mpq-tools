@@ -32,5 +32,7 @@ mpq_SOURCES = \
 	mpq-info.h \
 	mpq-list.c \
 	mpq-list.h \
+	mpq-listfile.c \
+	mpq-listfile.h \
 	mpq-version.c \
 	mpq-version.h
