@@ -192,12 +192,36 @@ mpq_extract__publish(const mpq_cli_context_s *context, const char *temp_name, co
     return true;
 }
 
-/* Copy one stream in bounded chunks. The caller retains both handles and the buffer. */
-static bool
-mpq_extract__copy_stream(
-    const mpq_cli_context_s *context, mpq_stream_s *stream, FILE *fp, const char *temp_name,
-    uint8_t *buffer, libmpq__off_t size
-)
+/* The coordinator owns the reader until the writer takes it. The buffer is borrowed. */
+typedef struct
+{
+    mpq_stream_s *reader;
+    libmpq__off_t size;
+    uint8_t *buffer;
+} mpq_extract_payload_s;
+
+enum mpq_extract_transfer
+{
+    MPQ_EXTRACT_COMPLETE,
+    MPQ_EXTRACT_READ_ERROR,
+    MPQ_EXTRACT_INVALID_COUNT,
+    MPQ_EXTRACT_SIZE_EXCEEDED,
+    MPQ_EXTRACT_PREMATURE_EOF,
+    MPQ_EXTRACT_WRITE_ERROR
+};
+
+/* Preserve the transfer failure independently of the subsequent reader close. */
+typedef struct
+{
+    enum mpq_extract_transfer transfer;
+    int32_t read_status;
+    int write_errno;
+    int32_t close_status;
+} mpq_extract_payload_result_s;
+
+/* Borrow both streams and the command buffer. No destination lifecycle or diagnostics here. */
+static mpq_extract_payload_result_s
+mpq_extract__copy_stream(mpq_stream_s *reader, FILE *fp, uint8_t *buffer, libmpq__off_t size)
 {
     const libmpq__off_t request = MPQ_EXTRACT_BUFFER_SIZE;
     libmpq__off_t total = 0;
@@ -205,34 +229,71 @@ mpq_extract__copy_stream(
         libmpq__off_t transferred = -1;
 
         /* A failed read can report partial progress. Discard those bytes. */
-        if (!mpq_cli__library_ok(
-                context, "read member stream",
-                libmpq__stream_read(stream, buffer, request, &transferred)
-            )) {
-            return false;
+        int32_t status = libmpq__stream_read(reader, buffer, request, &transferred);
+        if (status != 0) {
+            return (mpq_extract_payload_result_s){ .transfer = MPQ_EXTRACT_READ_ERROR,
+                                                   .read_status = status };
         }
 
         /* A positive short read is valid. Require explicit EOF at the expected total. */
-        if (transferred < 0 || transferred > request || transferred > size - total) {
-            mpq_cli__error(context, "invalid member stream transfer count");
-            return false;
+        if (transferred < 0 || transferred > request) {
+            return (mpq_extract_payload_result_s){ .transfer = MPQ_EXTRACT_INVALID_COUNT };
+        }
+        if (transferred > size - total) {
+            return (mpq_extract_payload_result_s){ .transfer = MPQ_EXTRACT_SIZE_EXCEEDED };
         }
         if (transferred == 0) {
             if (total != size) {
-                mpq_cli__error(context, "premature end of member stream");
-                return false;
+                return (mpq_extract_payload_result_s){ .transfer = MPQ_EXTRACT_PREMATURE_EOF };
             }
-            return true;
+            return (mpq_extract_payload_result_s){ .transfer = MPQ_EXTRACT_COMPLETE };
         }
 
         size_t bytes = (size_t)transferred;
         errno = 0;
         if (fwrite(buffer, 1, bytes, fp) != bytes) {
-            mpq_extract__output_error(context, temp_name, "write temporary output", errno);
-            return false;
+            return (mpq_extract_payload_result_s){ .transfer = MPQ_EXTRACT_WRITE_ERROR,
+                                                   .write_errno = errno };
         }
         total += transferred;
     }
+}
+
+/* Take the reader exactly once, including on failure. The destination owner closes fp. */
+static mpq_extract_payload_result_s
+mpq_extract__write_payload(mpq_extract_payload_s *payload, FILE *fp)
+{
+    mpq_stream_s *reader = payload->reader;
+    payload->reader = NULL;
+    mpq_extract_payload_result_s result =
+        mpq_extract__copy_stream(reader, fp, payload->buffer, payload->size);
+    result.close_status = libmpq__stream_close(reader);
+    return result;
+}
+
+/* Generated extraction reports the first payload failure using its temporary filename. */
+static bool
+mpq_extract__payload_ok(
+    const mpq_cli_context_s *context, const char *temp_name, mpq_extract_payload_result_s result
+)
+{
+    switch (result.transfer) {
+    case MPQ_EXTRACT_COMPLETE:
+        return mpq_cli__library_ok(context, "close member stream", result.close_status);
+    case MPQ_EXTRACT_READ_ERROR:
+        return mpq_cli__library_ok(context, "read member stream", result.read_status);
+    case MPQ_EXTRACT_INVALID_COUNT:
+    case MPQ_EXTRACT_SIZE_EXCEEDED:
+        mpq_cli__error(context, "invalid member stream transfer count");
+        break;
+    case MPQ_EXTRACT_PREMATURE_EOF:
+        mpq_cli__error(context, "premature end of member stream");
+        break;
+    case MPQ_EXTRACT_WRITE_ERROR:
+        mpq_extract__output_error(context, temp_name, "write temporary output", result.write_errno);
+        break;
+    }
+    return false;
 }
 
 /*
@@ -358,35 +419,31 @@ mpq_extract__extract_file(
         return false;
     }
 
-    mpq_stream_s *stream;
-    if (!mpq_extract__open_stream(context, archive, named, map, &stream)) {
+    mpq_extract_payload_s payload = { .size = -1, .buffer = buffer };
+    if (!mpq_extract__open_stream(context, archive, named, map, &payload.reader)) {
         return false;
     }
 
     char temp_name[] = MPQ_EXTRACT_TEMP_FILENAME_TEMPLATE;
     FILE *fp = NULL;
-    libmpq__off_t size = -1;
-    bool success = mpq_cli__library_ok(
-        context, "obtain member stream size", libmpq__stream_size(stream, &size)
-    );
-    if (success) {
-        if (size < 0) {
+    if (mpq_cli__library_ok(
+            context, "obtain member stream size", libmpq__stream_size(payload.reader, &payload.size)
+        )) {
+        if (payload.size < 0) {
             mpq_cli__error(context, "negative member stream size");
-            success = false;
         } else {
             fp = mpq_extract__open_temp(context, temp_name, filename);
-            success = fp != NULL &&
-                      mpq_extract__copy_stream(context, stream, fp, temp_name, buffer, size);
         }
     }
 
-    /* Close acquired handles on every path without replacing the first failure. */
-    int32_t stream_close_status = libmpq__stream_close(stream);
-    success = success && mpq_cli__library_ok(context, "close member stream", stream_close_status);
+    /* Preparation failed before writer entry. Consume the reader and keep the first error. */
     if (fp == NULL) {
+        libmpq__stream_close(payload.reader);
         return false;
     }
 
+    mpq_extract_payload_result_s result = mpq_extract__write_payload(&payload, fp);
+    bool success = mpq_extract__payload_ok(context, temp_name, result);
     errno = 0;
     int close_result = fclose(fp);
     if (close_result != 0 && success) {
