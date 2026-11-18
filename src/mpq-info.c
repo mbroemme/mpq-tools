@@ -132,7 +132,7 @@ mpq_info__run(const char *program, const mpq_cli_request_s *request)
     bool printed = false;
     for (size_t i = 0; i < request->archive_count; i++) {
         const char *archive = request->archives[i];
-        mpq_cli_context_s context = { program, request->command, archive, NULL };
+        mpq_cli_context_s context = { program, request->command, archive, NULL, false };
         if (request->verbose) {
             fprintf(stderr, "%s info: '%s': reading archive information\n", program, archive);
         }

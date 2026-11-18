@@ -26,6 +26,8 @@ mpq_SOURCES = \
 	mpq-cli.h \
 	mpq-extract.c \
 	mpq-extract.h \
+	mpq-filesystem.c \
+	mpq-filesystem.h \
 	mpq-help.c \
 	mpq-help.h \
 	mpq-info.c \
@@ -34,5 +36,7 @@ mpq_SOURCES = \
 	mpq-list.h \
 	mpq-listfile.c \
 	mpq-listfile.h \
+	mpq-path.c \
+	mpq-path.h \
 	mpq-version.c \
 	mpq-version.h

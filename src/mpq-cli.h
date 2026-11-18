@@ -21,6 +21,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 enum mpq_cli_command
 {
@@ -67,6 +68,8 @@ typedef struct mpq_cli_request
     enum mpq_cli_command command;
     enum mpq_cli_action action;
     bool quiet;
+    bool preserve_paths;
+    const char *directory; /* Borrowed from argv. */
     bool verbose;
     char *const *archives;
     size_t archive_count;
@@ -83,6 +86,7 @@ typedef struct mpq_cli_context
     enum mpq_cli_command command;
     const char *archive;
     const uint32_t *index;
+    bool escape_paths;
 } mpq_cli_context_s;
 
 /* Start a diagnostic line for the borrowed archive and optional member context. */
@@ -96,6 +100,9 @@ void mpq_cli__error(const mpq_cli_context_s *context, const char *message);
 
 /* Report a failed libmpq call on stderr and return false. Zero status returns true. */
 bool mpq_cli__library_ok(const mpq_cli_context_s *context, const char *operation, int32_t status);
+
+/* Escape one borrowed path for presentation on the chosen stream. */
+void mpq_cli__write_escaped(FILE *output, const char *label);
 
 /* Write one borrowed display label to stdout without a trailing newline. */
 void mpq_cli__print_escaped(const char *label);

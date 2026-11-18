@@ -87,7 +87,7 @@ mpq_help__extract(const char *program)
     printf(
         "Usage: %s extract [OPTIONS] ARCHIVE\n"
         "\n"
-        "Extract archive members to the current directory.\n"
+        "Extract archive members to the current directory by default.\n"
         "All members are extracted unless a selection is specified.\n"
         "\n"
         "Options:\n"
@@ -98,6 +98,8 @@ mpq_help__extract(const char *program)
         "                       Repeat to select multiple members.\n"
         "      --listfile PATH  Supply names for encrypted member extraction.\n"
         "                       Repeat to supply multiple listfiles.\n"
+        "      --preserve-paths Extract to resolved paths without replacing files.\n"
+        "  -C, --directory DIR  Select an existing root for --preserve-paths.\n"
         "  -q, --quiet          Suppress successful extraction notices\n",
         program
     );

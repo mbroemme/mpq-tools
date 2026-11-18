@@ -252,6 +252,40 @@ mpq_cli__parse_command(
             parsed->quiet = true;
             continue;
         }
+        bool preserve = strcmp(token, "--preserve-paths") == 0;
+        if (preserve || strcmp(token, "-C") == 0 || strcmp(token, "--directory") == 0 ||
+            strncmp(token, "--directory=", sizeof("--directory=") - 1) == 0) {
+            if (command != MPQ_CLI_EXTRACT) {
+                return mpq_cli__usage_error(
+                    program, command, "option applies only to extract", token
+                );
+            }
+            if (preserve) {
+                parsed->preserve_paths = true;
+                continue;
+            }
+            if (parsed->directory != NULL) {
+                return mpq_cli__usage_error(
+                    program, command, "directory supplied more than once", NULL
+                );
+            }
+            const char *value = strchr(token, '=');
+            if (value != NULL) {
+                ++value;
+            } else {
+                if (position == argc - 1 || strcmp(argv[position + 1], "--") == 0) {
+                    return mpq_cli__usage_error(
+                        program, command, "option requires a directory", token
+                    );
+                }
+                value = argv[++position];
+            }
+            if (!*value) {
+                return mpq_cli__usage_error(program, command, "empty directory", NULL);
+            }
+            parsed->directory = value;
+            continue;
+        }
         if (mpq_cli__is_listfile(token)) {
             if (command == MPQ_CLI_INFO) {
                 return mpq_cli__usage_error(
@@ -336,6 +370,11 @@ mpq_cli__parse_command(
     if (command != MPQ_CLI_INFO && position != argc - 1) {
         return mpq_cli__usage_error(
             program, command, "unexpected archive operand", argv[position + 1]
+        );
+    }
+    if (parsed->directory && !parsed->preserve_paths) {
+        return mpq_cli__usage_error(
+            program, command, "--directory requires --preserve-paths", NULL
         );
     }
     parsed->archives = argv + position;
@@ -429,10 +468,13 @@ mpq_cli__parse(const char *program, int argc, char *const argv[], mpq_cli_reques
 void
 mpq_cli__error_prefix(const mpq_cli_context_s *context)
 {
-    fprintf(
-        stderr, "%s %s: '%s': ", context->program, mpq_cli__command_name(context->command),
-        context->archive
-    );
+    fprintf(stderr, "%s %s: '", context->program, mpq_cli__command_name(context->command));
+    if (context->escape_paths) {
+        mpq_cli__write_escaped(stderr, context->archive);
+    } else {
+        fputs(context->archive, stderr);
+    }
+    fputs("': ", stderr);
     if (context->index != NULL) {
         fprintf(stderr, "member %" PRIu32 ": ", *context->index);
     }
@@ -473,7 +515,7 @@ mpq_cli__library_ok(const mpq_cli_context_s *context, const char *operation, int
  * Use uppercase byte escapes outside printable ASCII and for a lone hyphen.
  * Send the same byte representation to either the listing or diagnostic stream.
  */
-static void
+void
 mpq_cli__write_escaped(FILE *output, const char *label)
 {
     if (label[0] == '-' && label[1] == '\0') {

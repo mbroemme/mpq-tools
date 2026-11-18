@@ -73,6 +73,20 @@ typedef struct mpq_listfile_input
     bool fatal;
 } mpq_listfile_input_s;
 
+/* Keep legacy resource labels intact and escape paths for resolved extraction. */
+static void
+mpq_listfile__resource_prefix(const mpq_listfile_input_s *input)
+{
+    mpq_cli__error_prefix(input->context);
+    fputs("listfile '", stderr);
+    if (input->context->escape_paths) {
+        mpq_cli__write_escaped(stderr, input->path);
+    } else {
+        fputs(input->path, stderr);
+    }
+    fputs("': ", stderr);
+}
+
 /*
  * Write resource-qualified diagnostic through CLI context. Leave failure classification to
  * caller.
@@ -80,8 +94,8 @@ typedef struct mpq_listfile_input
 static void
 mpq_listfile__error(const mpq_listfile_input_s *input, const char *message)
 {
-    mpq_cli__error_prefix(input->context);
-    fprintf(stderr, "listfile '%s': %s\n", input->path, message);
+    mpq_listfile__resource_prefix(input);
+    fprintf(stderr, "%s\n", message);
 }
 
 /* Mark parser or mapping failure fatal and report it. Return false for propagation. */
@@ -100,11 +114,8 @@ mpq_listfile__application_error(mpq_listfile_input_s *input, const char *message
 static void
 mpq_listfile__io_error(const mpq_listfile_input_s *input, const char *action, int error)
 {
-    mpq_cli__error_prefix(input->context);
-    fprintf(
-        stderr, "listfile '%s': cannot %s: %s\n", input->path, action,
-        error != 0 ? strerror(error) : "I/O error"
-    );
+    mpq_listfile__resource_prefix(input);
+    fprintf(stderr, "cannot %s: %s\n", action, error != 0 ? strerror(error) : "I/O error");
 }
 
 /* Report libmpq status. Mark MALLOC fatal even for optional internal input. */
@@ -115,9 +126,9 @@ mpq_listfile__library_error(mpq_listfile_input_s *input, const char *action, int
         input->fatal = true;
     }
     const char *message = libmpq__strerror(status);
-    mpq_cli__error_prefix(input->context);
+    mpq_listfile__resource_prefix(input);
     fprintf(
-        stderr, "listfile '%s': cannot %s: %s (%" PRId32 ")\n", input->path, action,
+        stderr, "cannot %s: %s (%" PRId32 ")\n", action,
         message != NULL ? message : "unknown libmpq error", status
     );
 }
