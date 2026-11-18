@@ -33,12 +33,6 @@
 #define MPQ_GENERATED_FILENAME_SIZE sizeof("file4294967295.bin")
 #define MPQ_EXTRACT_BUFFER_SIZE (64u * 1024u)
 
-#ifdef _WIN32
-#define MPQ_EXTRACT_TEMP_FILENAME_TEMPLATE ".mpq-extract-00000000000000000000000000000000"
-#else
-#define MPQ_EXTRACT_TEMP_FILENAME_TEMPLATE ".mpq-extract-XXXXXX"
-#endif
-
 /* Borrow a validated single-archive request through publication and cleanup. */
 enum mpq_cli_status mpq_extract__run(const char *program, const mpq_cli_request_s *request);
 

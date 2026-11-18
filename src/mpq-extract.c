@@ -22,11 +22,6 @@
 
 #include "config.h"
 
-/* Request the Windows CRT rand_s declaration before the first system header. */
-#if defined(_WIN32) && !defined(_CRT_RAND_S)
-#define _CRT_RAND_S
-#endif
-
 #include "mpq-extract.h"
 
 #include <errno.h>
@@ -34,23 +29,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifdef _WIN32
-
-/* CRT descriptor operations and Win32 destination replacement. */
-#include <fcntl.h>
-#include <io.h>
-#include <sys/stat.h>
-
-#ifndef NOGDI
-#define NOGDI
-#endif
-#include <windows.h>
-#else
-
-/* POSIX descriptor close and temporary path removal. */
-#include <unistd.h>
-#endif
 
 #include <libmpq/mpq.h>
 
@@ -80,118 +58,6 @@ mpq_extract__output_error(
         stderr, "cannot %s '%s': %s\n", operation, filename,
         error != 0 ? strerror(error) : "I/O error"
     );
-}
-
-/* Only discard paths acquired by this invocation through exclusive creation. */
-static void
-mpq_extract__discard_temp(const mpq_cli_context_s *context, const char *temp_name)
-{
-    errno = 0;
-#ifdef _WIN32
-    int result = _unlink(temp_name);
-#else
-    int result = unlink(temp_name);
-#endif
-    if (result != 0) {
-        mpq_extract__output_error(context, temp_name, "remove temporary output", errno);
-    }
-}
-
-#ifdef _WIN32
-
-/* Keep the temporary beside the destination and retry only on name collisions. */
-static int
-mpq_extract__create_temp(char *temp_name)
-{
-    for (unsigned int attempt = 0; attempt < 16; attempt++) {
-        unsigned int random[4];
-        for (size_t i = 0; i < 4; i++) {
-            int result = rand_s(&random[i]);
-            if (result != 0) {
-                errno = result;
-                return -1;
-            }
-        }
-
-        snprintf(
-            temp_name, sizeof(MPQ_EXTRACT_TEMP_FILENAME_TEMPLATE), ".mpq-extract-%08x%08x%08x%08x",
-            random[0], random[1], random[2], random[3]
-        );
-        int fd = _open(temp_name, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
-        if (fd >= 0 || errno != EEXIST) {
-            return fd;
-        }
-    }
-    return -1;
-}
-#endif
-
-/*
- * Open an exclusive temporary and transfer its descriptor to the returned FILE.
- * If attachment fails, this helper reports the error and cleans up both resources.
- */
-static FILE *
-mpq_extract__open_temp(const mpq_cli_context_s *context, char *temp_name, const char *filename)
-{
-    errno = 0;
-#ifdef _WIN32
-    int fd = mpq_extract__create_temp(temp_name);
-#else
-    int fd = mkstemp(temp_name);
-#endif
-    if (fd < 0) {
-        mpq_extract__output_error(context, filename, "create temporary output for", errno);
-        return NULL;
-    }
-
-    errno = 0;
-#ifdef _WIN32
-    FILE *fp = _fdopen(fd, "wb");
-#else
-    FILE *fp = fdopen(fd, "wb");
-#endif
-    if (fp == NULL) {
-        mpq_extract__output_error(context, temp_name, "attach temporary output stream to", errno);
-        errno = 0;
-#ifdef _WIN32
-        int close_result = _close(fd);
-#else
-        int close_result = close(fd);
-#endif
-        if (close_result != 0) {
-            mpq_extract__output_error(
-                context, temp_name, "close temporary output descriptor", errno
-            );
-        }
-        mpq_extract__discard_temp(context, temp_name);
-    }
-    return fp;
-}
-
-/* Replace the destination only after the stream and temporary output have closed. */
-static bool
-mpq_extract__publish(const mpq_cli_context_s *context, const char *temp_name, const char *filename)
-{
-#ifdef _WIN32
-    if (!MoveFileExA(temp_name, filename, MOVEFILE_REPLACE_EXISTING)) {
-
-        /* Read the native error before any diagnostic calls. */
-        DWORD error = GetLastError();
-        mpq_cli__error_prefix(context);
-        fprintf(
-            stderr, "cannot publish output '%s': Windows error %lu\n", filename,
-            (unsigned long)error
-        );
-        return false;
-    }
-#else
-    errno = 0;
-    if (rename(temp_name, filename) != 0) {
-        mpq_extract__output_error(context, filename, "publish output", errno);
-        return false;
-    }
-#endif
-    return true;
 }
 
 /* The coordinator owns the reader until the writer takes it. The buffer is borrowed. */
@@ -720,62 +586,99 @@ mpq_extract__open_stream(
     return mpq_cli__library_ok(context, "open member stream", status);
 }
 
-/* Stream to an owned temporary so an incomplete extraction leaves the destination intact. */
+/* The callback consumes the reader slot but only borrows the filesystem's FILE. */
+typedef struct
+{
+    mpq_extract_payload_s payload;
+    mpq_extract_payload_result_s result;
+} mpq_extract_writer_s;
+
+/* Keep detailed transfer and reader-close failures for the extraction diagnostics. */
+static int
+mpq_extract__writer(FILE *output, void *context)
+{
+    mpq_extract_writer_s *writer = context;
+    writer->result = mpq_extract__write_payload(&writer->payload, output);
+    return writer->result.transfer != MPQ_EXTRACT_COMPLETE || writer->result.close_status != 0;
+}
+
+/* Generated output reports the first payload failure and any failed cleanup. */
+static void
+mpq_extract__generated_error(
+    const mpq_cli_context_s *context, const char *filename, const mpq_filesystem_result_s *r,
+    const mpq_extract_writer_s *writer
+)
+{
+    mpq_filesystem_error_s error = r->primary;
+    if (error.domain == MPQ_FS_WRITER) {
+        mpq_extract__payload_ok(context, r->temporary, writer->result);
+    } else if (error.domain == MPQ_FS_WIN32) {
+        mpq_cli__error_prefix(context);
+        fprintf(
+            stderr, "cannot publish output '%s': Windows error %" PRIu32 "\n", filename, error.code
+        );
+    } else if (error.domain == MPQ_FS_POLICY) {
+        mpq_cli__error(context, "cannot generate member filename");
+    } else {
+
+        /* Creation and publication refer to the destination. Other errors name the temporary. */
+        const char *label =
+            r->phase == MPQ_FS_INITIAL || r->phase == MPQ_FS_CLOSED ? filename : r->temporary;
+        mpq_extract__output_error(context, label, error.operation, (int)error.code);
+    }
+
+    for (unsigned i = 0; i < r->secondary_count; ++i) {
+        error = r->secondary[i];
+
+        /* A failed writer already explains why the output could not be completed. */
+        if (strcmp(error.operation, "close temporary output") != 0) {
+            mpq_extract__output_error(context, r->temporary, error.operation, (int)error.code);
+        }
+    }
+}
+
+/* Only generated selection may request replacement of an index-based basename. */
 static bool
 mpq_extract__extract_file(
     const mpq_cli_context_s *context, mpq_archive_s *archive, const mpq_listfile_match_s *named,
     const mpq_listfile_s *map, uint8_t *buffer, bool quiet
 )
 {
-    char filename[MPQ_GENERATED_FILENAME_SIZE];
-    if (!mpq_extract__file_name(*context->index, filename, sizeof(filename))) {
+    mpq_filesystem_generated_s name;
+    if (!mpq_extract__file_name(*context->index, name.basename, sizeof(name.basename))) {
         mpq_cli__error(context, "cannot generate member filename");
         return false;
     }
 
-    mpq_extract_payload_s payload = { .size = -1, .buffer = buffer };
-    if (!mpq_extract__open_stream(context, archive, named, map, &payload.reader)) {
+    mpq_extract_writer_s writer = { .payload = { .buffer = buffer, .size = -1 } };
+    if (!mpq_extract__open_stream(context, archive, named, map, &writer.payload.reader)) {
         return false;
     }
 
-    char temp_name[] = MPQ_EXTRACT_TEMP_FILENAME_TEMPLATE;
-    FILE *fp = NULL;
-    if (mpq_cli__library_ok(
-            context, "obtain member stream size", libmpq__stream_size(payload.reader, &payload.size)
-        )) {
-        if (payload.size < 0) {
-            mpq_cli__error(context, "negative member stream size");
-        } else {
-            fp = mpq_extract__open_temp(context, temp_name, filename);
+    bool ok = mpq_cli__library_ok(
+        context, "obtain member stream size",
+        libmpq__stream_size(writer.payload.reader, &writer.payload.size)
+    );
+    if (ok && writer.payload.size < 0) {
+        mpq_cli__error(context, "negative member stream size");
+        ok = false;
+    }
+    if (ok) {
+        mpq_filesystem_result_s r =
+            mpq_filesystem__publish_generated(&name, mpq_extract__writer, &writer);
+        if (r.primary.operation) {
+            mpq_extract__generated_error(context, name.basename, &r, &writer);
+            ok = false;
+        } else if (!quiet) {
+            printf("Extracted: %s\n", name.basename);
         }
     }
 
     /* Preparation failed before writer entry. Consume the reader and keep the first error. */
-    if (fp == NULL) {
-        libmpq__stream_close(payload.reader);
-        return false;
+    if (writer.payload.reader != NULL) {
+        libmpq__stream_close(writer.payload.reader);
     }
-
-    mpq_extract_payload_result_s result = mpq_extract__write_payload(&payload, fp);
-    bool success = mpq_extract__payload_ok(context, temp_name, result);
-    errno = 0;
-    int close_result = fclose(fp);
-    if (close_result != 0 && success) {
-        mpq_extract__output_error(context, temp_name, "close temporary output", errno);
-        success = false;
-    }
-
-    /*
-     * Publish completed output or remove the temporary file while the destination is
-     * unchanged.
-     */
-    success = success && mpq_extract__publish(context, temp_name, filename);
-    if (!success) {
-        mpq_extract__discard_temp(context, temp_name);
-    } else if (!quiet) {
-        printf("Extracted: %s\n", filename);
-    }
-    return success;
+    return ok;
 }
 
 /* Borrow one open archive and reuse a single caller buffer for all selected members. */
@@ -838,22 +741,6 @@ mpq_extract__members(
     }
     free(buffer);
     return success;
-}
-
-/* The callback consumes the reader slot but only borrows the filesystem's FILE. */
-typedef struct
-{
-    mpq_extract_payload_s payload;
-    mpq_extract_payload_result_s result;
-} mpq_extract_writer_s;
-
-/* Keep detailed transfer and reader-close failures for the extraction diagnostics. */
-static int
-mpq_extract__writer(FILE *output, void *context)
-{
-    mpq_extract_writer_s *writer = context;
-    writer->result = mpq_extract__write_payload(&writer->payload, output);
-    return writer->result.transfer != MPQ_EXTRACT_COMPLETE || writer->result.close_status != 0;
 }
 
 /* Explain accepted lexical classifications without printing raw archive bytes. */

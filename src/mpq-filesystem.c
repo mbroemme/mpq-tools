@@ -19,9 +19,33 @@
 
 #include "config.h"
 
+/* Request the Windows CRT rand_s declaration before the first system header. */
+#if defined(_WIN32) && !defined(_CRT_RAND_S)
+#define _CRT_RAND_S
+#endif
+
 #include "mpq-filesystem.h"
 
 #include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+
+/* CRT descriptor operations and Win32 destination replacement. */
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+
+#ifndef NOGDI
+#define NOGDI
+#endif
+#include <windows.h>
+#else
+
+/* POSIX descriptor close and temporary path removal. */
+#include <unistd.h>
+#endif
 
 /* Select the filesystem types eligible for resolved extraction on Linux. */
 #define MPQ_FS_RELEASE_EXT4 1
@@ -46,20 +70,12 @@
 #define MPQ_FS_ENABLED 0
 #endif
 
-#if MPQ_FS_ENABLED
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#endif
-
 /* Availability is a build property independent of the destination. */
 bool
 mpq_filesystem__resolved_available(void)
 {
     return MPQ_FS_ENABLED;
 }
-
-#if MPQ_FS_ENABLED
 
 /* Save failure at the call site before any cleanup can disturb its domain. */
 static void
@@ -75,6 +91,195 @@ mpq_filesystem__record_error(
     else
         r->secondary_truncated = true;
 }
+
+/* Check the bounded spelling without formatting a second copy or reading past the array. */
+static bool
+mpq_filesystem__generated_name(const mpq_filesystem_generated_s *name)
+{
+    const char *base = name->basename;
+    const char *end = (memchr)(base, '\0', sizeof(name->basename));
+    const size_t minimum = sizeof("file000000.bin") - 1;
+    size_t length = end ? (size_t)(end - base) : 0;
+    if (length < minimum || memcmp(base, "file", 4) || memcmp(end - 4, ".bin", 4)) {
+        return false;
+    }
+
+    /* Six digits are padded. Longer numbers must be minimal and fit uint32_t. */
+    if (length > minimum && base[4] == '0') {
+        return false;
+    }
+    uint32_t value = 0;
+    for (const char *p = base + 4; p < end - 4; ++p) {
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+        uint32_t digit = (uint32_t)(*p - '0');
+        if (value > (UINT32_MAX - digit) / 10) {
+            return false;
+        }
+        value = value * 10 + digit;
+    }
+    return true;
+}
+
+#ifdef _WIN32
+#define MPQ_GENERATED_DOMAIN MPQ_FS_CRT
+
+/* Keep the temporary beside the destination and retry only on name collisions. */
+static int
+mpq_filesystem__create_generated(char *temp_name, size_t capacity)
+{
+    for (unsigned int attempt = 0; attempt < 16; attempt++) {
+        unsigned int random[4];
+        for (size_t i = 0; i < 4; i++) {
+            int result = rand_s(&random[i]);
+            if (result != 0) {
+                errno = result;
+                return -1;
+            }
+        }
+
+        int length = snprintf(
+            temp_name, capacity, ".mpq-extract-%08x%08x%08x%08x", random[0], random[1], random[2],
+            random[3]
+        );
+        if (length < 0 || (size_t)length >= capacity) {
+            errno = EINVAL;
+            return -1;
+        }
+        int fd = _open(temp_name, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+        if (fd >= 0 || errno != EEXIST) {
+            return fd;
+        }
+    }
+    return -1;
+}
+#else
+#define MPQ_GENERATED_DOMAIN MPQ_FS_POSIX
+#endif
+
+/* Transfer the exclusive descriptor to a binary stream or release it on failure. */
+static FILE *
+mpq_filesystem__open_generated(mpq_filesystem_result_s *r)
+{
+    errno = 0;
+#ifdef _WIN32
+    int fd = mpq_filesystem__create_generated(r->temporary, sizeof(r->temporary));
+#else
+    memcpy(r->temporary, ".mpq-extract-XXXXXX", sizeof(".mpq-extract-XXXXXX"));
+    int fd = mkstemp(r->temporary);
+#endif
+    if (fd < 0) {
+        mpq_filesystem__record_error(r, "create temporary output for", MPQ_GENERATED_DOMAIN, errno);
+        return NULL;
+    }
+
+    r->phase = MPQ_FS_TEMPORARY;
+    r->residue = MPQ_FS_PRESENT;
+    errno = 0;
+#ifdef _WIN32
+    FILE *stream = _fdopen(fd, "wb");
+#else
+    FILE *stream = fdopen(fd, "wb");
+#endif
+    if (stream == NULL) {
+        mpq_filesystem__record_error(
+            r, "attach temporary output stream to", MPQ_GENERATED_DOMAIN, errno
+        );
+        errno = 0;
+#ifdef _WIN32
+        int result = _close(fd);
+#else
+        int result = close(fd);
+#endif
+        if (result != 0) {
+            mpq_filesystem__record_error(
+                r, "close temporary output descriptor", MPQ_GENERATED_DOMAIN, errno
+            );
+        }
+    }
+    return stream;
+}
+
+/* A successful replacement consumes the sibling name in the same operation. */
+static void
+mpq_filesystem__replace_generated(mpq_filesystem_result_s *r, const char *filename)
+{
+#ifdef _WIN32
+    if (!MoveFileExA(r->temporary, filename, MOVEFILE_REPLACE_EXISTING)) {
+        mpq_filesystem__record_error(r, "publish output", MPQ_FS_WIN32, GetLastError());
+        return;
+    }
+#else
+    errno = 0;
+    if (rename(r->temporary, filename) != 0) {
+        mpq_filesystem__record_error(r, "publish output", MPQ_FS_POSIX, errno);
+        return;
+    }
+#endif
+    r->phase = MPQ_FS_PUBLISHED;
+    r->residue = MPQ_FS_NONE;
+}
+
+/* Remove only a sibling acquired by this invocation and preserve the primary failure. */
+static void
+mpq_filesystem__discard_generated(mpq_filesystem_result_s *r)
+{
+    errno = 0;
+#ifdef _WIN32
+    int result = _unlink(r->temporary);
+#else
+    int result = unlink(r->temporary);
+#endif
+    if (result == 0) {
+        r->residue = MPQ_FS_NONE;
+    } else {
+        int error = errno;
+        if (error == ENOENT)
+            r->residue = MPQ_FS_NONE;
+        else if (error == EIO || error == EINTR)
+            r->residue = MPQ_FS_UNCERTAIN;
+        mpq_filesystem__record_error(r, "remove temporary output", MPQ_GENERATED_DOMAIN, error);
+    }
+}
+
+/* Generated output uses the working directory and never needs a resolved root. */
+mpq_filesystem_result_s
+mpq_filesystem__publish_generated(
+    const mpq_filesystem_generated_s *name, mpq_filesystem_writer writer, void *context
+)
+{
+    mpq_filesystem_result_s r = { 0 };
+    if (!mpq_filesystem__generated_name(name)) {
+        mpq_filesystem__record_error(&r, "invalid generated basename", MPQ_FS_POLICY, EINVAL);
+        return r;
+    }
+
+    FILE *stream = mpq_filesystem__open_generated(&r);
+    if (stream != NULL) {
+
+        /* Generated output checks the writer and fclose without a separate stream veto. */
+        r.phase = MPQ_FS_WRITING;
+        int status = writer(stream, context);
+        if (status != 0) {
+            mpq_filesystem__record_error(&r, "write payload", MPQ_FS_WRITER, (uint32_t)status);
+        }
+        errno = 0;
+        if (fclose(stream) != 0) {
+            mpq_filesystem__record_error(&r, "close temporary output", MPQ_GENERATED_DOMAIN, errno);
+        }
+        if (!r.primary.operation) {
+            r.phase = MPQ_FS_CLOSED;
+            mpq_filesystem__replace_generated(&r, name->basename);
+        }
+    }
+    if (r.residue == MPQ_FS_PRESENT) {
+        mpq_filesystem__discard_generated(&r);
+    }
+    return r;
+}
+
+#if MPQ_FS_ENABLED
 
 /*
  * Consume the output stream once. Only validated payload and successful

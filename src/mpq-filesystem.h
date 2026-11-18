@@ -76,7 +76,7 @@ typedef struct
     bool secondary_truncated; /* Further errors were observed after the array filled. */
     mpq_filesystem_error_s secondary[4];
     enum mpq_filesystem_residue residue;
-    char temporary[15];
+    char temporary[sizeof(".mpq-extract-00000000000000000000000000000000")];
 } mpq_filesystem_result_s;
 
 /*
@@ -93,6 +93,17 @@ bool mpq_filesystem__resolved_available(void);
  * On success the caller owns *result. On failure it is NULL.
  */
 mpq_filesystem_result_s mpq_filesystem__open(const char *path, mpq_filesystem_root_s **result);
+
+/* Only generated extraction supplies an index-formatted replacement target. */
+typedef struct
+{
+    char basename[sizeof("file4294967295.bin")];
+} mpq_filesystem_generated_s;
+
+/* Borrow the generated basename and writer. Replace only in the working directory. */
+mpq_filesystem_result_s mpq_filesystem__publish_generated(
+    const mpq_filesystem_generated_s *name, mpq_filesystem_writer writer, void *context
+);
 
 /* Validate the raw span before any member filesystem operation. */
 mpq_filesystem_result_s mpq_filesystem__publish(
