@@ -92,6 +92,110 @@ mpq_filesystem__record_error(
         r->secondary_truncated = true;
 }
 
+#ifdef _WIN32
+#define MPQ_STREAM_DOMAIN MPQ_FS_CRT
+#else
+#define MPQ_STREAM_DOMAIN MPQ_FS_POSIX
+#endif
+
+/* Select stream checks and diagnostics only. Publication stays with the caller. */
+enum mpq_filesystem_output
+{
+    MPQ_FS_GENERATED,
+    MPQ_FS_RESOLVED
+};
+
+/* Consume a descriptor once. Never retry a failed close on a recycled number. */
+static void
+mpq_filesystem__release(mpq_filesystem_result_s *r, int fd, enum mpq_filesystem_output output)
+{
+    if (output == MPQ_FS_GENERATED) {
+        errno = 0;
+    }
+#ifdef _WIN32
+    int result = _close(fd);
+#else
+    int result = close(fd);
+#endif
+    if (result != 0) {
+        int error = errno;
+        const char *op =
+            output == MPQ_FS_GENERATED ? "close temporary output descriptor" : "close descriptor";
+        mpq_filesystem__record_error(r, op, MPQ_STREAM_DOMAIN, error);
+    }
+}
+
+/* Exclusive creation transfers the name to the caller even if attachment fails. */
+static FILE *
+mpq_filesystem__attach(mpq_filesystem_result_s *r, int fd, enum mpq_filesystem_output output)
+{
+    r->phase = MPQ_FS_TEMPORARY;
+    r->residue = MPQ_FS_PRESENT;
+    if (output == MPQ_FS_GENERATED) {
+        errno = 0;
+    }
+#ifdef _WIN32
+    FILE *stream = _fdopen(fd, "wb");
+#else
+    FILE *stream = fdopen(fd, "wb");
+#endif
+    if (stream == NULL) {
+        int error = errno;
+        const char *op =
+            output == MPQ_FS_GENERATED ? "attach temporary output stream to" : "attach stream";
+        mpq_filesystem__record_error(r, op, MPQ_STREAM_DOMAIN, error);
+        mpq_filesystem__release(r, fd, output);
+    }
+    return stream;
+}
+
+/* Lend the stream to the writer, then consume it even after payload failure. */
+static void
+mpq_filesystem__finish_output(
+    mpq_filesystem_result_s *r, FILE *stream, mpq_filesystem_writer writer, void *context,
+    enum mpq_filesystem_output output
+)
+{
+    r->phase = MPQ_FS_WRITING;
+    int status = writer(stream, context);
+    bool stream_error = output == MPQ_FS_RESOLVED && ferror(stream);
+    if (status != 0) {
+        mpq_filesystem__record_error(r, "write payload", MPQ_FS_WRITER, (uint32_t)status);
+    } else if (stream_error) {
+        mpq_filesystem__record_error(r, "stream error", MPQ_STREAM_DOMAIN, EIO);
+    }
+
+    /* Generated output historically clears errno before checking closure. */
+    if (output == MPQ_FS_GENERATED) {
+        errno = 0;
+    }
+    if (fclose(stream) != 0) {
+        int error = errno;
+        const char *op = output == MPQ_FS_GENERATED ? "close temporary output" : "close output";
+        mpq_filesystem__record_error(r, op, MPQ_STREAM_DOMAIN, error);
+    }
+    if (!r->primary.operation) {
+        r->phase = MPQ_FS_CLOSED;
+    }
+}
+
+/* Classify removal immediately. Absence is conclusive even after publication. */
+static void
+mpq_filesystem__removal(mpq_filesystem_result_s *r, int result, const char *operation)
+{
+    if (result == 0) {
+        r->residue = MPQ_FS_NONE;
+        return;
+    }
+    int error = errno;
+    if (error == ENOENT) {
+        r->residue = MPQ_FS_NONE;
+    } else if (error == EIO || error == EINTR) {
+        r->residue = MPQ_FS_UNCERTAIN;
+    }
+    mpq_filesystem__record_error(r, operation, MPQ_STREAM_DOMAIN, error);
+}
+
 /* Check the bounded spelling without formatting a second copy or reading past the array. */
 static bool
 mpq_filesystem__generated_name(const mpq_filesystem_generated_s *name)
@@ -123,7 +227,6 @@ mpq_filesystem__generated_name(const mpq_filesystem_generated_s *name)
 }
 
 #ifdef _WIN32
-#define MPQ_GENERATED_DOMAIN MPQ_FS_CRT
 
 /* Keep the temporary beside the destination and retry only on name collisions. */
 static int
@@ -154,11 +257,9 @@ mpq_filesystem__create_generated(char *temp_name, size_t capacity)
     }
     return -1;
 }
-#else
-#define MPQ_GENERATED_DOMAIN MPQ_FS_POSIX
 #endif
 
-/* Transfer the exclusive descriptor to a binary stream or release it on failure. */
+/* Acquire a generated sibling in the working directory. */
 static FILE *
 mpq_filesystem__open_generated(mpq_filesystem_result_s *r)
 {
@@ -170,35 +271,11 @@ mpq_filesystem__open_generated(mpq_filesystem_result_s *r)
     int fd = mkstemp(r->temporary);
 #endif
     if (fd < 0) {
-        mpq_filesystem__record_error(r, "create temporary output for", MPQ_GENERATED_DOMAIN, errno);
+        mpq_filesystem__record_error(r, "create temporary output for", MPQ_STREAM_DOMAIN, errno);
         return NULL;
     }
 
-    r->phase = MPQ_FS_TEMPORARY;
-    r->residue = MPQ_FS_PRESENT;
-    errno = 0;
-#ifdef _WIN32
-    FILE *stream = _fdopen(fd, "wb");
-#else
-    FILE *stream = fdopen(fd, "wb");
-#endif
-    if (stream == NULL) {
-        mpq_filesystem__record_error(
-            r, "attach temporary output stream to", MPQ_GENERATED_DOMAIN, errno
-        );
-        errno = 0;
-#ifdef _WIN32
-        int result = _close(fd);
-#else
-        int result = close(fd);
-#endif
-        if (result != 0) {
-            mpq_filesystem__record_error(
-                r, "close temporary output descriptor", MPQ_GENERATED_DOMAIN, errno
-            );
-        }
-    }
-    return stream;
+    return mpq_filesystem__attach(r, fd, MPQ_FS_GENERATED);
 }
 
 /* A successful replacement consumes the sibling name in the same operation. */
@@ -231,16 +308,7 @@ mpq_filesystem__discard_generated(mpq_filesystem_result_s *r)
 #else
     int result = unlink(r->temporary);
 #endif
-    if (result == 0) {
-        r->residue = MPQ_FS_NONE;
-    } else {
-        int error = errno;
-        if (error == ENOENT)
-            r->residue = MPQ_FS_NONE;
-        else if (error == EIO || error == EINTR)
-            r->residue = MPQ_FS_UNCERTAIN;
-        mpq_filesystem__record_error(r, "remove temporary output", MPQ_GENERATED_DOMAIN, error);
-    }
+    mpq_filesystem__removal(r, result, "remove temporary output");
 }
 
 /* Generated output uses the working directory and never needs a resolved root. */
@@ -257,19 +325,8 @@ mpq_filesystem__publish_generated(
 
     FILE *stream = mpq_filesystem__open_generated(&r);
     if (stream != NULL) {
-
-        /* Generated output checks the writer and fclose without a separate stream veto. */
-        r.phase = MPQ_FS_WRITING;
-        int status = writer(stream, context);
-        if (status != 0) {
-            mpq_filesystem__record_error(&r, "write payload", MPQ_FS_WRITER, (uint32_t)status);
-        }
-        errno = 0;
-        if (fclose(stream) != 0) {
-            mpq_filesystem__record_error(&r, "close temporary output", MPQ_GENERATED_DOMAIN, errno);
-        }
-        if (!r.primary.operation) {
-            r.phase = MPQ_FS_CLOSED;
+        mpq_filesystem__finish_output(&r, stream, writer, context, MPQ_FS_GENERATED);
+        if (r.phase == MPQ_FS_CLOSED) {
             mpq_filesystem__replace_generated(&r, name->basename);
         }
     }
@@ -281,44 +338,14 @@ mpq_filesystem__publish_generated(
 
 #if MPQ_FS_ENABLED
 
-/*
- * Consume the output stream once. Only validated payload and successful
- * closure reach CLOSED. Keep the writer's signed result in its own domain.
- */
-static void
-mpq_filesystem__finish_output(
-    mpq_filesystem_result_s *r, FILE *stream, mpq_filesystem_writer writer, void *context
-)
-{
-    const enum mpq_filesystem_domain domain = MPQ_FS_POSIX;
-    const char *write_op = "write payload", *close_op = "close output";
-    r->phase = MPQ_FS_WRITING;
-    int status = writer(stream, context);
-    int stream_error = ferror(stream);
-    if (status)
-        mpq_filesystem__record_error(r, write_op, MPQ_FS_WRITER, (uint32_t)status);
-    else if (stream_error)
-        mpq_filesystem__record_error(r, "stream error", domain, EIO);
-    if (fclose(stream))
-        mpq_filesystem__record_error(r, close_op, domain, (uint32_t)errno);
-    if (!r->primary.operation)
-        r->phase = MPQ_FS_CLOSED;
-}
-
 struct mpq_filesystem_root
 {
     int fd;
 };
 
-/* Consume a descriptor once. Never retry a failed close on a recycled number. */
-static void
-mpq_filesystem__release(mpq_filesystem_result_s *r, int fd)
-{
-    if (close(fd) < 0) {
-        int error = errno;
-        mpq_filesystem__record_error(r, "close descriptor", MPQ_FS_POSIX, error);
-    }
-}
+/* Linux traversal and mount admission. The root probe uses the same directory checks. */
+static int
+mpq_filesystem__directory(mpq_filesystem_result_s *r, int parent, const char *name, bool create);
 
 /* Anchor each archive component to its parent and forbid all mount crossings. */
 static int
@@ -327,56 +354,6 @@ mpq_filesystem__open_child(int parent, const char *name)
     struct open_how how = { .flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
                             .resolve = RESOLVE_NO_XDEV };
     return (int)(syscall)(SYS_openat2, parent, name, &how, sizeof(how));
-}
-
-/* The trusted root may cross mounts. Relative components, including reopens, may not. */
-static int
-mpq_filesystem__directory(mpq_filesystem_result_s *r, int parent, const char *name, bool create)
-{
-    int fd = parent == AT_FDCWD ? open(name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-                                : mpq_filesystem__open_child(parent, name);
-    if (fd < 0 && create && errno == ENOENT) {
-        if (mkdirat(parent, name, 0700) < 0 && errno != EEXIST) {
-            mpq_filesystem__record_error(r, "create directory", MPQ_FS_POSIX, errno);
-            return -1;
-        }
-        fd = mpq_filesystem__open_child(parent, name);
-    }
-    if (fd < 0) {
-        mpq_filesystem__record_error(r, "open directory", MPQ_FS_POSIX, errno);
-        return -1;
-    }
-    struct stat status;
-    if (fstat(fd, &status) < 0) {
-        mpq_filesystem__record_error(r, "inspect directory", MPQ_FS_POSIX, errno);
-    } else if (!S_ISDIR(status.st_mode)) {
-        mpq_filesystem__record_error(r, "directory required", MPQ_FS_POSIX, ENOTDIR);
-    } else {
-        return fd;
-    }
-    mpq_filesystem__release(r, fd);
-    return -1;
-}
-
-/*
- * Remove final slash and /. suffixes so O_NOFOLLOW examines the selected entry.
- * Keep . itself and the implementation-defined exactly-two-slash root spelling.
- */
-static void
-mpq_filesystem__root_spelling(char *path)
-{
-    size_t n = strlen(path);
-    bool double_root = n >= 2 && path[0] == '/' && path[1] == '/' && path[2] != '/';
-    while (n > 1) {
-        if (path[n - 1] == '/') {
-            if (n == 2 && double_root) {
-                break;
-            }
-        } else if (path[n - 1] != '.' || path[n - 2] != '/') {
-            break;
-        }
-        path[--n] = '\0';
-    }
 }
 
 /* Parse one unsigned decimal field, leaving the cursor at its delimiter. */
@@ -505,8 +482,58 @@ mpq_filesystem__qualify(mpq_filesystem_result_s *r, int fd)
     if (!r->primary.operation) {
         int probe = mpq_filesystem__directory(r, fd, ".", false);
         if (probe >= 0) {
-            mpq_filesystem__release(r, probe);
+            mpq_filesystem__release(r, probe, MPQ_FS_RESOLVED);
         }
+    }
+}
+
+/* The trusted root may cross mounts. Relative components, including reopens, may not. */
+static int
+mpq_filesystem__directory(mpq_filesystem_result_s *r, int parent, const char *name, bool create)
+{
+    int fd = parent == AT_FDCWD ? open(name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                                : mpq_filesystem__open_child(parent, name);
+    if (fd < 0 && create && errno == ENOENT) {
+        if (mkdirat(parent, name, 0700) < 0 && errno != EEXIST) {
+            mpq_filesystem__record_error(r, "create directory", MPQ_FS_POSIX, errno);
+            return -1;
+        }
+        fd = mpq_filesystem__open_child(parent, name);
+    }
+    if (fd < 0) {
+        mpq_filesystem__record_error(r, "open directory", MPQ_FS_POSIX, errno);
+        return -1;
+    }
+    struct stat status;
+    if (fstat(fd, &status) < 0) {
+        mpq_filesystem__record_error(r, "inspect directory", MPQ_FS_POSIX, errno);
+    } else if (!S_ISDIR(status.st_mode)) {
+        mpq_filesystem__record_error(r, "directory required", MPQ_FS_POSIX, ENOTDIR);
+    } else {
+        return fd;
+    }
+    mpq_filesystem__release(r, fd, MPQ_FS_RESOLVED);
+    return -1;
+}
+
+/*
+ * Remove final slash and /. suffixes so O_NOFOLLOW examines the selected entry.
+ * Keep . itself and the implementation-defined exactly-two-slash root spelling.
+ */
+static void
+mpq_filesystem__root_spelling(char *path)
+{
+    size_t n = strlen(path);
+    bool double_root = n >= 2 && path[0] == '/' && path[1] == '/' && path[2] != '/';
+    while (n > 1) {
+        if (path[n - 1] == '/') {
+            if (n == 2 && double_root) {
+                break;
+            }
+        } else if (path[n - 1] != '.' || path[n - 2] != '/') {
+            break;
+        }
+        path[--n] = '\0';
     }
 }
 
@@ -527,13 +554,13 @@ mpq_filesystem__open(const char *path, mpq_filesystem_root_s **result)
     if (fd >= 0) {
         mpq_filesystem__qualify(&r, fd);
         if (r.primary.operation) {
-            mpq_filesystem__release(&r, fd);
+            mpq_filesystem__release(&r, fd, MPQ_FS_RESOLVED);
             return r;
         }
         *result = malloc(sizeof(**result));
         if (*result == NULL) {
             mpq_filesystem__record_error(&r, "allocate root", MPQ_FS_POSIX, errno);
-            mpq_filesystem__release(&r, fd);
+            mpq_filesystem__release(&r, fd, MPQ_FS_RESOLVED);
         } else {
             (*result)->fd = fd;
         }
@@ -547,7 +574,7 @@ mpq_filesystem__close(mpq_filesystem_root_s *root)
 {
     mpq_filesystem_result_s r = { 0 };
     if (root) {
-        mpq_filesystem__release(&r, root->fd);
+        mpq_filesystem__release(&r, root->fd, MPQ_FS_RESOLVED);
         free(root);
     }
     return r.primary;
@@ -567,7 +594,7 @@ mpq_filesystem__walk(mpq_filesystem_result_s *r, int root, char *path, int *owne
         int next = mpq_filesystem__directory(r, *owned < 0 ? root : *owned, leaf, true);
         *slash = '/';
         if (*owned >= 0) {
-            mpq_filesystem__release(r, *owned);
+            mpq_filesystem__release(r, *owned, MPQ_FS_RESOLVED);
         }
         *owned = next;
         if (r->primary.operation != NULL) {
@@ -604,7 +631,7 @@ mpq_filesystem__name(mpq_filesystem_result_s *r, const char *leaf)
         }
         used += (size_t)got;
     }
-    mpq_filesystem__release(r, fd);
+    mpq_filesystem__release(r, fd, MPQ_FS_RESOLVED);
     if (r->primary.operation != NULL) {
         return false;
     }
@@ -636,14 +663,7 @@ mpq_filesystem__temporary(mpq_filesystem_result_s *r, int parent, const char *le
             mpq_filesystem__record_error(r, "create temporary", MPQ_FS_POSIX, errno);
             return NULL;
         }
-        r->residue = MPQ_FS_PRESENT;
-        r->phase = MPQ_FS_TEMPORARY;
-        FILE *stream = fdopen(fd, "wb");
-        if (stream == NULL) {
-            mpq_filesystem__record_error(r, "attach stream", MPQ_FS_POSIX, errno);
-            mpq_filesystem__release(r, fd);
-        }
-        return stream;
+        return mpq_filesystem__attach(r, fd, MPQ_FS_RESOLVED);
     }
     mpq_filesystem__record_error(r, "temporary collisions", MPQ_FS_POSIX, EEXIST);
     return NULL;
@@ -661,7 +681,7 @@ mpq_filesystem__publish_relative(
     int parent = owned < 0 ? root->fd : owned;
     FILE *stream = leaf == NULL ? NULL : mpq_filesystem__temporary(r, parent, leaf);
     if (stream != NULL) {
-        mpq_filesystem__finish_output(r, stream, writer, context);
+        mpq_filesystem__finish_output(r, stream, writer, context, MPQ_FS_RESOLVED);
         if (r->phase == MPQ_FS_CLOSED) {
             if (linkat(parent, r->temporary, parent, leaf, 0) < 0) {
                 mpq_filesystem__record_error(r, "publish", MPQ_FS_POSIX, errno);
@@ -671,24 +691,11 @@ mpq_filesystem__publish_relative(
         }
     }
     if (r->residue == MPQ_FS_PRESENT) {
-        if (unlinkat(parent, r->temporary, 0) == 0) {
-            r->residue = MPQ_FS_NONE;
-        } else {
-            int error = errno;
-
-            /*
-             * Absence is conclusive. Treat I/O or interrupted cleanup as
-             * uncertain, even when the publication itself succeeded.
-             */
-            if (error == ENOENT)
-                r->residue = MPQ_FS_NONE;
-            else if (error == EIO || error == EINTR)
-                r->residue = MPQ_FS_UNCERTAIN;
-            mpq_filesystem__record_error(r, "remove temporary", MPQ_FS_POSIX, error);
-        }
+        int result = unlinkat(parent, r->temporary, 0);
+        mpq_filesystem__removal(r, result, "remove temporary");
     }
     if (owned >= 0) {
-        mpq_filesystem__release(r, owned);
+        mpq_filesystem__release(r, owned, MPQ_FS_RESOLVED);
     }
 }
 
