@@ -204,7 +204,7 @@ mpq_filesystem__generated_name(const mpq_filesystem_generated_s *name)
     const char *end = (memchr)(base, '\0', sizeof(name->basename));
     const size_t minimum = sizeof("file000000.bin") - 1;
     size_t length = end ? (size_t)(end - base) : 0;
-    if (length < minimum || memcmp(base, "file", 4) || memcmp(end - 4, ".bin", 4)) {
+    if (length < minimum || memcmp(base, "file", 4) != 0 || memcmp(end - 4, ".bin", 4) != 0) {
         return false;
     }
 
@@ -382,7 +382,10 @@ static bool
 mpq_filesystem__mount_record(char *line, const struct statx *root, bool *found, bool *allowed)
 {
     const char *p = line;
-    uint64_t id, parent, major, minor;
+    uint64_t id;
+    uint64_t parent;
+    uint64_t major;
+    uint64_t minor;
     if (!mpq_filesystem__number(&p, &id) || *p++ != ' ' || !mpq_filesystem__number(&p, &parent) ||
         *p++ != ' ' || !mpq_filesystem__number(&p, &major) || *p++ != ':' ||
         !mpq_filesystem__number(&p, &minor) || *p++ != ' ') {
@@ -445,7 +448,8 @@ mpq_filesystem__qualify(mpq_filesystem_result_s *r, int fd)
         mpq_filesystem__record_error(r, "open mountinfo", MPQ_FS_POSIX, errno);
         return;
     }
-    bool found = false, allowed = false;
+    bool found = false;
+    bool allowed = false;
     char *line = NULL;
     size_t capacity = 0;
     for (;;) {

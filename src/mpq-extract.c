@@ -350,7 +350,8 @@ mpq_extract__key(unsigned char c)
 static bool
 mpq_extract__before(const mpq_extract_destination_s *rows, size_t a, size_t b)
 {
-    const char *left = rows[a].path, *right = rows[b].path;
+    const char *left = rows[a].path;
+    const char *right = rows[b].path;
     for (;;) {
         unsigned x = mpq_extract__key((unsigned char)*left++);
         unsigned y = mpq_extract__key((unsigned char)*right++);
@@ -440,8 +441,10 @@ mpq_extract__collisions(mpq_extract_plan_s *plan, mpq_extract_problem_s *problem
     }
     enum mpq_extract_plan_status status = MPQ_EXTRACT_PLAN_OK;
     for (size_t i = 1; i < n; ++i) {
-        size_t a = order[i - 1], b = order[i];
-        mpq_extract_destination_s *left = &plan->rows[a], *right = &plan->rows[b];
+        size_t a = order[i - 1];
+        size_t b = order[i];
+        mpq_extract_destination_s *left = &plan->rows[a];
+        mpq_extract_destination_s *right = &plan->rows[b];
         status = mpq_extract__conflict(left->path, right->path);
         if (status != MPQ_EXTRACT_PLAN_OK) {
             problem->first = (mpq_extract_witness_s){ a, left->index, left->path };
@@ -823,7 +826,7 @@ mpq_extract__fs_error(
     const mpq_extract_writer_s *writer
 )
 {
-    if (error.domain == MPQ_FS_WRITER) {
+    if (error.domain == MPQ_FS_WRITER && writer != NULL) {
         const mpq_extract_payload_result_s result = writer->result;
         if (result.transfer == MPQ_EXTRACT_WRITE_ERROR) {
             mpq_cli__error_prefix(context);
@@ -850,6 +853,8 @@ mpq_extract__fs_error(
         fprintf(
             stderr, ": %s: %s (errno %" PRIu32 ")\n", op, strerror((int)error.code), error.code
         );
+    } else if (error.domain == MPQ_FS_WRITER) {
+        fprintf(stderr, ": %s (writer %" PRIu32 ")\n", error.operation, error.code);
     } else {
         fprintf(stderr, ": %s (policy %" PRIu32 ")\n", error.operation, error.code);
     }
