@@ -241,17 +241,20 @@ not identify the payload type. Successful extraction replaces an existing
 file of the same generated name, even on repeated selections. This mode
 reads listfiles only if you supply `--listfile PATH`.
 
-The current production configuration disables resolved-path extraction.
-Where the build and destination filesystem support it, `--preserve-paths`
-uses the first matching listfile name. It reads the internal listfile
-automatically after any explicit listfiles. If no mapping exists, it uses
-the name supplied with `--name` or falls back to the generated filename.
+Resolved-path extraction requires a Linux build with the necessary system
+interfaces and a local ext4 or tmpfs destination that passes the runtime
+filesystem checks. Use a directory tree you control. Keep the archive,
+directory hierarchy and mounts stable throughout extraction.
 
-With `--preserve-paths`, use `-C DIR` or `--directory DIR` to select an
-existing directory instead of the current one. Use a local directory you
-control. Before writing, `mpq` rejects unsafe, duplicate or conflicting
-paths. It creates missing intermediate directories and never replaces an
-existing entry, even for a generated fallback.
+With `--preserve-paths`, `mpq` reads the internal listfile automatically
+after any explicit listfiles. It uses the first matching name as the output
+path. If no mapping exists, it uses the name supplied with `--name` or
+falls back to the generated filename.
+
+In this mode, use `-C DIR` or `--directory DIR` to select an existing
+directory instead of the current one. Before writing, `mpq` rejects unsafe,
+duplicate or conflicting paths. It creates missing intermediate directories
+and never replaces an existing entry, even for a generated fallback.
 
 Both modes stream each member to a temporary file and publish it only
 after successful decoding and closure of both streams. Unless quiet,

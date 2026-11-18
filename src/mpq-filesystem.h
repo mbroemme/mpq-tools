@@ -28,9 +28,9 @@
 
 #include "mpq-path.h"
 
-/* Keep resolved extraction disabled pending release qualification. */
-#define MPQ_FS_RELEASE_EXT4 0
-#define MPQ_FS_RELEASE_TMPFS 0
+/* Select the filesystem types eligible for resolved extraction on Linux. */
+#define MPQ_FS_RELEASE_EXT4 1
+#define MPQ_FS_RELEASE_TMPFS 1
 
 /* Only qualified Linux builds need the native headers. Use the system statx type. */
 #undef MPQ_FS_ENABLED

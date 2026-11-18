@@ -217,9 +217,12 @@ candidate the original error stands; a failed recovery ends extraction.
 .TP
 .B \-\-preserve\-paths
 Use resolved member paths without replacing existing entries.
-The current production configuration disables this mode.
-It requires both an enabled build and a destination that passes the
-runtime filesystem checks.
+This mode requires a compatible Linux build and a local ext4 or tmpfs
+destination that passes the runtime filesystem checks.
+The kernel must support mount identification and restricted directory
+traversal. The process must be able to read its mount information.
+The destination filesystem must support hard links to publish completed
+files without replacing existing entries.
 .IP ""
 For each member, use the first matching listfile name, giving external
 listfiles precedence. If none matches, use the explicit name supplied with
@@ -273,7 +276,7 @@ Quiet and global
 .B \-\-verbose
 cannot be combined.
 .PP
-For resolved paths, use a local directory tree under your control.
+For resolved paths, use a directory tree you control on trusted local storage.
 Keep the archive, directory hierarchy and mounts stable throughout extraction.
 Remote filesystems and concurrent changes to the tree are unsupported.
 .PP
