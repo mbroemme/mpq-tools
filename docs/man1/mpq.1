@@ -19,7 +19,7 @@
 .\" License along with this manual; if not, write to the Free
 .\" Software Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111,
 .\" USA.
-.TH MPQ 1 "2026-11-26" "mpq-tools" "User Commands"
+.TH MPQ 1 "2026-12-15" "mpq-tools" "User Commands"
 .SH NAME
 mpq \- inspect MoPaQ archives and extract their members
 .SH SYNOPSIS
@@ -132,7 +132,6 @@ giving explicit files precedence. A candidate may differ from the original
 archive filename. Unresolved members show a generated fallback such as
 .BR file000000.bin .
 A resolved candidate with the same spelling still counts as resolved.
-Numeric extraction always uses the generated filename.
 .PP
 In archive headings and listed filenames, control and non-ASCII bytes
 appear as \exHH with uppercase hexadecimal digits. Literal backslashes
@@ -161,12 +160,17 @@ Eight hyphens indicate none of these properties are set.
 .B mpq extract
 .RI [ OPTIONS "] " ARCHIVE
 .PP
-Extract members of one archive to the current directory. Processing stops
-at the first operational failure. Earlier published files remain in place.
-Repeat and mix index and name selections in the desired order. Duplicates
-are processed each time, even when different selectors identify the same
-member. With neither selector, extraction visits all members in index order,
-including when external listfiles are supplied.
+Extract all members in index order unless you select specific members.
+Repeat and mix index and name selections to extract them in the given order.
+Listfiles supply names without selecting members.
+.PP
+By default, write files in the current directory using the member index
+padded to at least six digits, starting with
+.BR file000000.bin .
+Selecting a member by name does not change this convention.
+The generic extension does not identify the payload type.
+Each successful extraction replaces an existing file of the same generated
+name. Repeated selections can replace it again.
 .TP
 .BR \-h ", " \-\-help
 Show command help. Use alone after the command.
@@ -191,11 +195,14 @@ number. Zero is an exact value for either field. Keep the backing archive
 stable: verifying the identity and opening its stream are separate operations.
 .TP
 .BI "\-\-listfile " PATH
-Supply names for encrypted member extraction. Repeat to read external
+Supply names for decryption and path resolution. Repeat to read external
 listfiles in request order, followed by the exact neutral internal
 .B (listfile)
 (locale 0, platform 0), if present. Direct name selection needs no listfile.
-Extract loads this map only when an external listfile is requested.
+Default extraction reads listfiles only if you specify this option.
+With
+.BR \-\-preserve\-paths ,
+the internal listfile is processed automatically.
 The listfile format and spelling rules are described under
 .BR list .
 An explicit resource failure stops extraction before any file is published.
@@ -208,6 +215,57 @@ candidate for that number must resolve back to it before one named open
 is attempted. An ordinary display match is insufficient. Without an exact
 candidate the original error stands; a failed recovery ends extraction.
 .TP
+.B \-\-preserve\-paths
+Use resolved member paths without replacing existing entries.
+The current production configuration disables this mode.
+It requires both an enabled build and a destination that passes the
+runtime filesystem checks.
+.IP ""
+For each member, use the first matching listfile name, giving external
+listfiles precedence. If none matches, use the explicit name supplied with
+.BR \-\-name .
+If neither is available, use the generated filename.
+An unsafe name fails extraction instead of triggering a fallback.
+.IP ""
+Both slashes and backslashes separate components. Output paths use slashes
+and retain component spelling. Absolute, drive-qualified and namespace
+paths are invalid. Empty components, a single dot and a double dot are
+invalid. A component cannot end in a space or period.
+Use only printable ASCII within components, excluding
+.BR "< > : \(dq | ? *" .
+.IP ""
+Reserved device names are invalid in any component, even with an extension.
+They are CON, PRN, AUX, NUL, \%CONIN$, \%CONOUT$,
+COM0 through COM9 and LPT0 through LPT9.
+This check ignores ASCII case and spaces immediately before the first period.
+.IP ""
+Before extracting any member,
+.B mpq
+checks the complete selection for unsafe paths and conflicts.
+Duplicate paths fail even for repeated selections of one member.
+Filenames differing only in ASCII case conflict, as do different
+capitalizations of a shared directory. A file cannot also serve as a
+directory. Identically spelled directories may be shared.
+.IP ""
+These comparisons apply only within the selection. The destination
+filesystem determines whether a path names an existing entry.
+Extraction refuses to replace such entries at publication, including
+when the destination uses a generated fallback.
+.TP
+.BI "\-C " DIR ", \-\-directory " DIR
+Extract into an existing directory instead of the current directory.
+Use at most once and only with
+.BR \-\-preserve\-paths .
+The directory argument must be nonempty. A separate argument may start
+with a hyphen, but a directory named
+.B \-\-
+requires the equals-separated form.
+.IP ""
+The extraction directory itself cannot be a symbolic link.
+Choose a trusted path to it. Intermediate links in that path are followed.
+Below it, extraction creates missing directories and refuses to follow
+symbolic links or cross mount points, including bind mounts.
+.TP
 .BR \-q ", " \-\-quiet
 Suppress successful extraction notices. Errors remain visible.
 Repeating quiet has the same effect as specifying it once.
@@ -215,25 +273,25 @@ Quiet and global
 .B \-\-verbose
 cannot be combined.
 .PP
-Output names are generated from member indexes in the current working
-directory using at least six decimal digits, starting with
-.BR file000000.bin .
-For example, selecting large.bin at index 1 produces file000001.bin.
-Archive names never become output paths. A later selection of the same
-member can replace its destination again.
-The generic extension does not identify the payload type.
-Each member streams in bounded chunks into an exclusively created temporary file.
-Publication occurs after successful decoding and closure of the stream and
-output file. It replaces an existing file with the same generated name.
-A failure before publication preserves that destination.
-Successful publication prints
-.B Extracted:
-followed by the generated filename, unless quiet is enabled.
+For resolved paths, use a local directory tree under your control.
+Keep the archive, directory hierarchy and mounts stable throughout extraction.
+Remote filesystems and concurrent changes to the tree are unsupported.
 .PP
+Both modes stream each member in bounded chunks into an exclusively
+created temporary file. Publication requires successful decoding and
+closure of the member stream and output file.
+A failure before publication preserves the destination.
+Unless quiet, successful publication prints
+.B Extracted:
+followed by the output path relative to the extraction directory.
+.PP
+Extraction stops at the first operational failure. Earlier files and
+new directories may remain. A cleanup or output error can cause failure
+even after a file has been published.
 The directory must permit temporary file creation and publication.
-Replacement may require disk space for both old and new content.
-On POSIX, the published file inherits the temporary file's restrictive
-mode, normally 0600. The previous inode and metadata may be replaced.
+In default mode, replacement may require space for both old and new content
+and may change the inode and metadata. On POSIX, the published file inherits
+the temporary file's restrictive mode, normally 0600.
 Temporary-file cleanup failures are reported. Abnormal termination can
 leave temporary files behind.
 .PP
@@ -249,7 +307,7 @@ version output.
 .TP
 .B 1
 An operation, resource, or required output failed, including an
-out-of-range member index.
+out-of-range member index or unavailable resolved-path extraction.
 .TP
 .B 2
 Invalid invocation, including a malformed member index.
@@ -276,11 +334,11 @@ $ mpq \-\-verbose list archive.mpq
 # List an archive whose name starts with a hyphen
 $ mpq list \-\- \-archive.mpq
 
-# Extract all archive members
+# Extract all members using generated filenames
 $ mpq extract archive.mpq
 
-# Extract a selected member
-$ mpq extract \-i 7 archive.mpq
+# Extract selected members by index
+$ mpq extract \-i 0 \-i 7 archive.mpq
 
 # Extract without successful extraction notices
 $ mpq extract \-\-quiet archive.mpq
@@ -293,6 +351,15 @@ $ mpq extract \-i 7 \-n large.bin archive.mpq
 
 # Supply names for encrypted member extraction
 $ mpq extract \-i 1 \-\-listfile names.txt archive.mpq
+
+# Extract using resolved member paths, where supported
+$ mpq extract \-\-preserve\-paths archive.mpq
+
+# Extract into an existing directory, where supported
+$ mpq extract \-\-preserve\-paths \-C output archive.mpq
+
+# Supply an external listfile for resolved paths, where supported
+$ mpq extract \-\-preserve\-paths \-\-listfile names.txt archive.mpq
 .fi
 .SH AUTHOR
 The mpq-tools project is maintained by

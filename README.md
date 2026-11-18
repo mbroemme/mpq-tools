@@ -145,21 +145,21 @@ between the option and its argument.
 For `list` and `extract`, use `-i INDEX` or `--index INDEX`
 with an unsigned 32-bit decimal index. Index 0 selects the first
 member and matches its displayed index. Repeat the option to process
-indexes in the given order, including duplicates. Indexes can change if
-the archive is rebuilt. Without selectors, both commands visit all members
-in archive index order.
+indexes in the given order. Indexes can change if the archive is rebuilt.
+Without selectors, both commands visit all members in archive index order.
 
 For extraction, use `-n NAME` or `--name NAME` for a literal archive name.
 Quote shell metacharacters to pass them literally. libmpq defines lookup
 semantics for each archive format. A missing or ambiguous name fails the
 operation. Use an index to disambiguate. Repeat and mix name and index
-selectors in the desired order, including selections of the same member.
+selectors in the desired order. Default extraction processes repeated
+selections each time.
 
-Direct name selection needs no listfile. Supply `--listfile PATH` to let
-numeric extraction use names when a decryption seed is missing. External
-files are read in request order before the optional neutral internal listfile.
-They supply candidates without limiting the selected members. Recovery uses
-one verified exact candidate for the intended index.
+Direct name selection needs no listfile. For numeric selection or extraction
+of all members, `--listfile PATH` can help recover a missing decryption seed.
+External files are read in request order before the optional neutral internal
+listfile. They supply names without selecting members. Recovery uses one
+verified exact candidate for the intended index.
 
 Use `--verbose` before the command for operation and selection details
 on stderr. Use `-q` or `--quiet` after `extract` and before the archive
@@ -209,7 +209,7 @@ The `Filename` column shows the first resolved candidate in listfile and
 line order, or a generated fallback such as `file000000.bin`. A resolved
 candidate may differ from the original archive filename. The summary
 counts a row as resolved when it has a candidate, even if the spelling
-matches the fallback. Extraction always uses generated names.
+matches the fallback.
 Archive headings and listed filenames escape control and non-ASCII bytes
 as `\xHH`, double literal backslashes, and show a lone hyphen as `\x2D`.
 
@@ -234,33 +234,43 @@ The last command extracts the first and third members as
 
 ### Extraction output
 
-Extraction uses generated filenames in the current working directory,
-using the actual member index padded to at least six digits, such as
-`file000000.bin` for index 0. The generic extension does not
-identify the payload type. Extraction streams each member into an
-exclusively created temporary file and publishes it after successful decoding
-and closure of the stream and output file. Publication replaces an existing
-file with the same generated name. Failures before publication preserve
-that destination. Repeated selections can replace it again. Earlier files
-remain published after a later failure. Unless quiet is enabled, successful
-publication prints
-`Extracted:` followed by the generated filename. Use a fresh output
+By default, `mpq extract` writes files in the current directory. Even when
+you select a member by name, its filename uses the member index padded to
+at least six digits, such as `file000000.bin`. The `.bin` extension does
+not identify the payload type. Successful extraction replaces an existing
+file of the same generated name, even on repeated selections. This mode
+reads listfiles only if you supply `--listfile PATH`.
+
+The current production configuration disables resolved-path extraction.
+Where the build and destination filesystem support it, `--preserve-paths`
+uses the first matching listfile name. It reads the internal listfile
+automatically after any explicit listfiles. If no mapping exists, it uses
+the name supplied with `--name` or falls back to the generated filename.
+
+With `--preserve-paths`, use `-C DIR` or `--directory DIR` to select an
+existing directory instead of the current one. Use a local directory you
+control. Before writing, `mpq` rejects unsafe, duplicate or conflicting
+paths. It creates missing intermediate directories and never replaces an
+existing entry, even for a generated fallback.
+
+Both modes stream each member to a temporary file and publish it only
+after successful decoding and closure of both streams. Unless quiet,
+`mpq` prints `Extracted:` followed by the relative output path. A later
+failure can leave earlier files and new directories in place. Use a fresh
 directory for each archive.
 
-The directory must permit temporary file creation and publication, and
-replacement can require space for both old and new content. On POSIX the
-published file inherits the temporary file's restrictive mode, normally
-`0600`. The previous inode and metadata may be replaced. Temporary-file
-cleanup failures are reported, and abnormal termination can leave temporary
-files behind.
+The directory must permit temporary file creation and publication.
+Replacement can require space for both old and new content and can change
+the inode and metadata. On POSIX, the published file inherits the temporary
+file's restrictive mode, normally `0600`. Cleanup failures are reported.
+Abnormal termination can leave temporary files behind.
 
 ## Limitations
 
 The utility provides read-only archive operations. Archive and compression
-support depends
-on the linked libmpq. Extraction uses libmpq's public streaming interface
-in a single pass with applicable sector checks. Ordinary streaming does
-not automatically validate logical whole-file CRC32 or MD5 attributes.
+support depends on the linked libmpq. Extraction uses its public streaming
+interface in a single pass with applicable sector checks. Ordinary streaming
+does not automatically validate logical whole-file CRC32 or MD5 attributes.
 The CLI provides no explicit integrity or signature verification.
 
 ## Documentation
