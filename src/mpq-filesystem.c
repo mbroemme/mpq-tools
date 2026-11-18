@@ -21,11 +21,45 @@
 
 #include "mpq-filesystem.h"
 
-#if MPQ_FS_ENABLED
 #include <errno.h>
+
+/* Select the filesystem types eligible for resolved extraction on Linux. */
+#define MPQ_FS_RELEASE_EXT4 1
+#define MPQ_FS_RELEASE_TMPFS 1
+
+/* Only qualified Linux builds need the native headers. Use the system statx type. */
+#undef MPQ_FS_ENABLED
+#if defined(__linux__) && defined(__has_include) && (MPQ_FS_RELEASE_EXT4 || MPQ_FS_RELEASE_TMPFS)
+#if __has_include(<linux/openat2.h>) && __has_include(<sys/syscall.h>)
+#include <fcntl.h>
+#include <linux/openat2.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+
+#if defined(SYS_openat2) && defined(RESOLVE_NO_XDEV) && defined(SYS_statx) && \
+    defined(STATX_MNT_ID) && defined(AT_EMPTY_PATH)
+#define MPQ_FS_ENABLED 1
+#endif
+#endif
+#endif
+#ifndef MPQ_FS_ENABLED
+#define MPQ_FS_ENABLED 0
+#endif
+
+#if MPQ_FS_ENABLED
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#endif
+
+/* Availability is a build property independent of the destination. */
+bool
+mpq_filesystem__resolved_available(void)
+{
+    return MPQ_FS_ENABLED;
+}
+
+#if MPQ_FS_ENABLED
 
 /* Save failure at the call site before any cleanup can disturb its domain. */
 static void
@@ -473,6 +507,44 @@ mpq_filesystem__publish(
     mpq_filesystem__publish_relative(&r, root, normalized, writer, context);
     free(normalized);
     return r;
+}
+
+#else
+
+/* No root or temporary can be acquired without the resolved backend. */
+static const mpq_filesystem_result_s mpq_filesystem__unavailable = {
+    .primary = { "resolved extraction unavailable", MPQ_FS_POLICY, ENOSYS }
+};
+
+/* Leave the caller without an owner even if the output slot was populated. */
+mpq_filesystem_result_s
+mpq_filesystem__open(const char *path, mpq_filesystem_root_s **result)
+{
+    (void)path;
+    *result = NULL;
+    return mpq_filesystem__unavailable;
+}
+
+/* Refuse before borrowing the output writer or consuming its context. */
+mpq_filesystem_result_s
+mpq_filesystem__publish(
+    const mpq_filesystem_root_s *root, const unsigned char *name, size_t length,
+    mpq_filesystem_writer writer, void *context
+)
+{
+    (void)root;
+    (void)name;
+    (void)length;
+    (void)writer;
+    (void)context;
+    return mpq_filesystem__unavailable;
+}
+
+/* Only the empty owner can be released on this build. */
+mpq_filesystem_error_s
+mpq_filesystem__close(mpq_filesystem_root_s *root)
+{
+    return root ? mpq_filesystem__unavailable.primary : (mpq_filesystem_error_s){ 0 };
 }
 
 #endif

@@ -398,7 +398,6 @@ mpq_extract__open_exact(
     );
 }
 
-#if MPQ_FS_ENABLED
 enum mpq_extract_spelling
 {
     MPQ_EXTRACT_GENERATED,
@@ -699,8 +698,6 @@ mpq_extract__plan(
     return true;
 }
 
-#endif
-
 /*
  * Explicit names open by verified tuple. Numeric opens can recover only from an
  * unknown key and only with the first retained exact spelling in a requested map.
@@ -842,8 +839,6 @@ mpq_extract__members(
     free(buffer);
     return success;
 }
-
-#if MPQ_FS_ENABLED
 
 /* The callback consumes the reader slot but only borrows the filesystem's FILE. */
 typedef struct
@@ -1109,7 +1104,6 @@ mpq_extract__resolved(
     mpq_extract__discard_problem(&problem);
     return ok;
 }
-#endif
 
 /*
  * Own the archive and map until extraction ends. Generated extraction opens a map
@@ -1120,12 +1114,10 @@ mpq_extract__run(const char *program, const mpq_cli_request_s *request)
 {
     const char *path = request->archives[0];
     mpq_cli_context_s context = { program, request->command, path, NULL, request->preserve_paths };
-#if !MPQ_FS_ENABLED
-    if (request->preserve_paths) {
+    if (request->preserve_paths && !mpq_filesystem__resolved_available()) {
         mpq_cli__error(&context, "resolved extraction unavailable in this build");
         return MPQ_CLI_FAILURE;
     }
-#endif
     if (request->verbose) {
         mpq_cli__error_prefix(&context);
         fprintf(
@@ -1148,12 +1140,9 @@ mpq_extract__run(const char *program, const mpq_cli_request_s *request)
              &map, &context, archive, count, request->listfiles, request->listfile_count
          ));
     if (success) {
-#if MPQ_FS_ENABLED
         if (request->preserve_paths) {
             success = mpq_extract__resolved(context, request, archive, count, map);
-        } else
-#endif
-        {
+        } else {
             success = mpq_extract__members(context, request, archive, count, map);
         }
     }

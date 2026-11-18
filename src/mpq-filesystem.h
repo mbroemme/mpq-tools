@@ -20,43 +20,14 @@
 #ifndef MPQ_FILESYSTEM_H
 #define MPQ_FILESYSTEM_H
 
-#include "config.h"
-
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
 #include "mpq-path.h"
 
-/* Select the filesystem types eligible for resolved extraction on Linux. */
-#define MPQ_FS_RELEASE_EXT4 1
-#define MPQ_FS_RELEASE_TMPFS 1
-
-/* Only qualified Linux builds need the native headers. Use the system statx type. */
-#undef MPQ_FS_ENABLED
-#if defined(__linux__) && defined(__has_include) && (MPQ_FS_RELEASE_EXT4 || MPQ_FS_RELEASE_TMPFS)
-#if __has_include(<linux/openat2.h>) && __has_include(<sys/syscall.h>)
-#include <fcntl.h>
-#include <linux/openat2.h>
-#include <sys/stat.h>
-#include <sys/syscall.h>
-
-#if defined(SYS_openat2) && defined(RESOLVE_NO_XDEV) && defined(SYS_statx) && \
-    defined(STATX_MNT_ID) && defined(AT_EMPTY_PATH)
-#define MPQ_FS_ENABLED 1
-#endif
-#endif
-#endif
-#ifndef MPQ_FS_ENABLED
-#define MPQ_FS_ENABLED 0
-#endif
-
 typedef struct mpq_filesystem_root mpq_filesystem_root_s;
-#ifdef _WIN32
-typedef wchar_t mpq_filesystem_root_char;
-#else
-typedef char mpq_filesystem_root_char;
-#endif
 
 enum mpq_filesystem_phase
 {
@@ -114,9 +85,14 @@ typedef struct
  */
 typedef int (*mpq_filesystem_writer)(FILE *stream, void *context);
 
-/* On success the caller owns *result. On failure it is NULL. */
-mpq_filesystem_result_s
-mpq_filesystem__open(const mpq_filesystem_root_char *path, mpq_filesystem_root_s **result);
+/* Report compiled support only. Opening a root still requires runtime checks. */
+bool mpq_filesystem__resolved_available(void);
+
+/*
+ * Borrow the original Unix path bytes. Unavailable builds do not interpret path.
+ * On success the caller owns *result. On failure it is NULL.
+ */
+mpq_filesystem_result_s mpq_filesystem__open(const char *path, mpq_filesystem_root_s **result);
 
 /* Validate the raw span before any member filesystem operation. */
 mpq_filesystem_result_s mpq_filesystem__publish(
