@@ -217,8 +217,7 @@ candidate the original error stands; a failed recovery ends extraction.
 .TP
 .B \-\-preserve\-paths
 Use resolved member paths without replacing existing entries.
-This mode requires a compatible Linux build and a kernel that supports
-restricted directory traversal.
+This mode is available on compatible Linux builds.
 .B mpq
 does not filter destinations by filesystem type.
 The destination must support the required operations, including hard
@@ -251,8 +250,9 @@ Filenames differing only in ASCII case conflict, as do different
 capitalizations of a shared directory. A file cannot also serve as a
 directory. Identically spelled directories may be shared.
 .IP ""
-These comparisons apply only within the selection. The destination
-filesystem determines whether a path names an existing entry.
+These comparisons apply only within the selection. Distinct paths can
+reach the same file through a bind mount. The destination filesystem
+determines whether a path names an existing entry.
 Extraction refuses to replace such entries at publication, including
 when the destination uses a generated fallback.
 .TP
@@ -268,7 +268,8 @@ requires the equals-separated form.
 The extraction directory itself cannot be a symbolic link.
 Choose a trusted path to it. Intermediate links in that path are followed.
 Below it, extraction creates missing directories and refuses to follow
-symbolic links or cross mount points, including bind mounts.
+symbolic links. Existing mounts, including bind mounts, can direct
+extracted files to another directory or storage volume.
 .TP
 .BR \-q ", " \-\-quiet
 Suppress successful extraction notices. Errors remain visible.
@@ -277,7 +278,9 @@ Quiet and global
 .B \-\-verbose
 cannot be combined.
 .PP
-For resolved paths, use a directory tree you control on trusted local storage.
+For resolved paths, use trusted local storage and control the entire
+destination tree, including any mounted directories. If you cannot
+verify this, use an empty, private directory without unexpected mounts.
 Keep the archive, directory hierarchy and mounts stable throughout extraction.
 Remote filesystems and concurrent changes to the tree are unsupported.
 .PP

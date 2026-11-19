@@ -241,15 +241,16 @@ not identify the payload type. Successful extraction replaces an existing
 file of the same generated name, even on repeated selections. This mode
 reads listfiles only if you supply `--listfile PATH`.
 
-Resolved-path extraction requires a compatible Linux build and a kernel
-that supports restricted directory traversal. Use a directory tree you
-control on trusted local storage. Keep the archive, directory hierarchy
-and mounts stable throughout extraction. Remote filesystems are unsupported.
-
-`mpq` does not filter destinations by filesystem type. The destination
+Resolved-path extraction is available on compatible Linux builds. Use a
+directory tree you control on trusted local storage. Keep the archive,
+directory hierarchy and mounts stable throughout extraction. The destination
 must support the required operations, including hard links for publication.
-Below the extraction directory, `mpq` refuses to follow symbolic links or
-cross mount points, including bind mounts.
+`mpq` does not filter by filesystem type. Remote filesystems are unsupported.
+
+Below the extraction directory, `mpq` refuses to follow symbolic links but
+can cross existing mounts, including bind mounts. These can direct files
+to another directory or storage volume. If you cannot trust the entire
+tree, use an empty, private directory without unexpected mounts.
 
 With `--preserve-paths`, `mpq` reads the internal listfile automatically
 after any explicit listfiles. It uses the first matching name as the output
@@ -264,8 +265,7 @@ and never replaces an existing entry, even for a generated fallback.
 Both modes stream each member to a temporary file and publish it only
 after successful decoding and closure of both streams. Unless quiet,
 `mpq` prints `Extracted:` followed by the relative output path. A later
-failure can leave earlier files and new directories in place. Use a fresh
-directory for each archive.
+failure can leave earlier files and new directories in place.
 
 The directory must permit temporary file creation and publication.
 Replacement can require space for both old and new content and can change

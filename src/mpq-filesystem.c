@@ -47,29 +47,21 @@
 #include <unistd.h>
 #endif
 
-/* Resolved extraction requires native support for restricted directory lookup. */
-#undef MPQ_FS_ENABLED
-#if defined(__linux__) && defined(__has_include)
-#if __has_include(<linux/openat2.h>) && __has_include(<sys/syscall.h>)
+/* Headers required for resolved extraction on Linux. */
+#ifdef __linux__
 #include <fcntl.h>
-#include <linux/openat2.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
-
-#if defined(SYS_openat2) && defined(RESOLVE_NO_XDEV)
-#define MPQ_FS_ENABLED 1
-#endif
-#endif
-#endif
-#ifndef MPQ_FS_ENABLED
-#define MPQ_FS_ENABLED 0
 #endif
 
 /* Availability is a build property independent of the destination. */
 bool
 mpq_filesystem__resolved_available(void)
 {
-    return MPQ_FS_ENABLED;
+#ifdef __linux__
+    return true;
+#else
+    return false;
+#endif
 }
 
 /* Save failure at the call site before any cleanup can disturb its domain. */
@@ -331,34 +323,25 @@ mpq_filesystem__publish_generated(
     return r;
 }
 
-#if MPQ_FS_ENABLED
+#ifdef __linux__
 
 struct mpq_filesystem_root
 {
     int fd;
 };
 
-/* Anchor each archive component to its parent and forbid all mount crossings. */
-static int
-mpq_filesystem__open_child(int parent, const char *name)
-{
-    struct open_how how = { .flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
-                            .resolve = RESOLVE_NO_XDEV };
-    return (int)(syscall)(SYS_openat2, parent, name, &how, sizeof(how));
-}
-
-/* The trusted root may cross mounts. Relative components, including reopens, may not. */
+/* Only the trusted root may contain multiple components. Never follow the final link. */
 static int
 mpq_filesystem__directory(mpq_filesystem_result_s *r, int parent, const char *name, bool create)
 {
-    int fd = parent == AT_FDCWD ? open(name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-                                : mpq_filesystem__open_child(parent, name);
+    const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int fd = parent == AT_FDCWD ? open(name, flags) : openat(parent, name, flags);
     if (fd < 0 && create && errno == ENOENT) {
         if (mkdirat(parent, name, 0700) < 0 && errno != EEXIST) {
             mpq_filesystem__record_error(r, "create directory", MPQ_FS_POSIX, errno);
             return -1;
         }
-        fd = mpq_filesystem__open_child(parent, name);
+        fd = openat(parent, name, flags);
     }
     if (fd < 0) {
         mpq_filesystem__record_error(r, "open directory", MPQ_FS_POSIX, errno);
@@ -412,16 +395,6 @@ mpq_filesystem__open(const char *path, mpq_filesystem_root_s **result)
     int fd = mpq_filesystem__directory(&r, AT_FDCWD, copy, false);
     free(copy);
     if (fd >= 0) {
-
-        /* Check restricted traversal even when no member needs a child directory. */
-        int probe = mpq_filesystem__directory(&r, fd, ".", false);
-        if (probe >= 0) {
-            mpq_filesystem__release(&r, probe, MPQ_FS_RESOLVED);
-        }
-        if (r.primary.operation) {
-            mpq_filesystem__release(&r, fd, MPQ_FS_RESOLVED);
-            return r;
-        }
         *result = malloc(sizeof(**result));
         if (*result == NULL) {
             mpq_filesystem__record_error(&r, "allocate root", MPQ_FS_POSIX, errno);
