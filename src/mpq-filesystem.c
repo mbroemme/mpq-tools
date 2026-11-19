@@ -47,21 +47,16 @@
 #include <unistd.h>
 #endif
 
-/* Select the filesystem types eligible for resolved extraction on Linux. */
-#define MPQ_FS_RELEASE_EXT4 1
-#define MPQ_FS_RELEASE_TMPFS 1
-
-/* Only qualified Linux builds need the native headers. Use the system statx type. */
+/* Resolved extraction requires native support for restricted directory lookup. */
 #undef MPQ_FS_ENABLED
-#if defined(__linux__) && defined(__has_include) && (MPQ_FS_RELEASE_EXT4 || MPQ_FS_RELEASE_TMPFS)
+#if defined(__linux__) && defined(__has_include)
 #if __has_include(<linux/openat2.h>) && __has_include(<sys/syscall.h>)
 #include <fcntl.h>
 #include <linux/openat2.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 
-#if defined(SYS_openat2) && defined(RESOLVE_NO_XDEV) && defined(SYS_statx) && \
-    defined(STATX_MNT_ID) && defined(AT_EMPTY_PATH)
+#if defined(SYS_openat2) && defined(RESOLVE_NO_XDEV)
 #define MPQ_FS_ENABLED 1
 #endif
 #endif
@@ -343,10 +338,6 @@ struct mpq_filesystem_root
     int fd;
 };
 
-/* Linux traversal and mount admission. The root probe uses the same directory checks. */
-static int
-mpq_filesystem__directory(mpq_filesystem_result_s *r, int parent, const char *name, bool create);
-
 /* Anchor each archive component to its parent and forbid all mount crossings. */
 static int
 mpq_filesystem__open_child(int parent, const char *name)
@@ -354,141 +345,6 @@ mpq_filesystem__open_child(int parent, const char *name)
     struct open_how how = { .flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
                             .resolve = RESOLVE_NO_XDEV };
     return (int)(syscall)(SYS_openat2, parent, name, &how, sizeof(how));
-}
-
-/* Parse one unsigned decimal field, leaving the cursor at its delimiter. */
-static bool
-mpq_filesystem__number(const char **cursor, uint64_t *value)
-{
-    const char *p = *cursor;
-    uint64_t n = 0;
-    if (*p < '0' || *p > '9') {
-        return false;
-    }
-    do {
-        unsigned digit = (unsigned)(*p++ - '0');
-        if (n > (UINT64_MAX - digit) / 10) {
-            return false;
-        }
-        n = n * 10 + digit;
-    } while (*p >= '0' && *p <= '9');
-    *value = n;
-    *cursor = p;
-    return true;
-}
-
-/* Validate complete mountinfo fields. Only the descriptor's mount can authorize output. */
-static bool
-mpq_filesystem__mount_record(char *line, const struct statx *root, bool *found, bool *allowed)
-{
-    const char *p = line;
-    uint64_t id;
-    uint64_t parent;
-    uint64_t major;
-    uint64_t minor;
-    if (!mpq_filesystem__number(&p, &id) || *p++ != ' ' || !mpq_filesystem__number(&p, &parent) ||
-        *p++ != ' ' || !mpq_filesystem__number(&p, &major) || *p++ != ':' ||
-        !mpq_filesystem__number(&p, &minor) || *p++ != ' ') {
-        return false;
-    }
-
-    /* Kernel path fields escape whitespace. Skip optional tags up to the separator. */
-    char *fields = line + (p - line);
-    char *subroot = strsep(&fields, " ");
-    char *mountpoint = strsep(&fields, " ");
-    char *options = strsep(&fields, " ");
-    if (!*subroot || mountpoint == NULL || mountpoint[0] != '/' || options == NULL || !*options) {
-        return false;
-    }
-    char *tag;
-    do {
-        tag = strsep(&fields, " ");
-        if (tag == NULL || !*tag) {
-            return false;
-        }
-    } while (strcmp(tag, "-") != 0);
-
-    char *type = strsep(&fields, " ");
-    char *source = strsep(&fields, " ");
-    if (type == NULL || !*type || source == NULL || !*source || fields == NULL || !*fields ||
-        (strchr)(fields, ' ') != NULL) {
-        return false;
-    }
-    if (id == root->stx_mnt_id) {
-        if (*found || major != root->stx_dev_major || minor != root->stx_dev_minor) {
-            return false;
-        }
-
-        /* Local directory-backed candidates have absolute mount roots. */
-        if (subroot[0] != '/' && (!strcmp(type, "ext4") || !strcmp(type, "tmpfs"))) {
-            return false;
-        }
-        *found = true;
-        *allowed = (MPQ_FS_RELEASE_EXT4 && strcmp(type, "ext4") == 0) ||
-                   (MPQ_FS_RELEASE_TMPFS && strcmp(type, "tmpfs") == 0);
-    }
-    return true;
-}
-
-/* Read every complete record, including after a hit to detect inconsistent duplicates. */
-static void
-mpq_filesystem__qualify(mpq_filesystem_result_s *r, int fd)
-{
-    struct statx root;
-    if ((syscall)(SYS_statx, fd, "", AT_EMPTY_PATH, STATX_MNT_ID, &root) != 0) {
-        mpq_filesystem__record_error(r, "inspect root mount", MPQ_FS_POSIX, errno);
-        return;
-    }
-    if (!(root.stx_mask & STATX_MNT_ID)) {
-        mpq_filesystem__record_error(r, "root mount ID unavailable", MPQ_FS_POLICY, ENOTSUP);
-        return;
-    }
-    FILE *mounts = fopen("/proc/self/mountinfo", "re");
-    if (mounts == NULL) {
-        mpq_filesystem__record_error(r, "open mountinfo", MPQ_FS_POSIX, errno);
-        return;
-    }
-    bool found = false;
-    bool allowed = false;
-    char *line = NULL;
-    size_t capacity = 0;
-    for (;;) {
-        errno = 0;
-        ssize_t length = getline(&line, &capacity, mounts);
-        if (length < 0) {
-            int error = errno;
-            if (ferror(mounts) || !feof(mounts)) {
-                mpq_filesystem__record_error(
-                    r, "read mountinfo", MPQ_FS_POSIX, error ? error : EIO
-                );
-            }
-            break;
-        }
-        if (!length || line[length - 1] != '\n' || (memchr)(line, '\0', (size_t)length) != NULL) {
-            mpq_filesystem__record_error(r, "incomplete mountinfo record", MPQ_FS_POLICY, EINVAL);
-            break;
-        }
-        line[length - 1] = '\0';
-        if (!mpq_filesystem__mount_record(line, &root, &found, &allowed)) {
-            mpq_filesystem__record_error(r, "inconsistent mountinfo", MPQ_FS_POLICY, EINVAL);
-            break;
-        }
-    }
-    free(line);
-    if (!r->primary.operation && (!found || !allowed)) {
-        mpq_filesystem__record_error(
-            r, found ? "unsupported root filesystem" : "missing root mount", MPQ_FS_POLICY, ENOTSUP
-        );
-    }
-    if (fclose(mounts)) {
-        mpq_filesystem__record_error(r, "close mountinfo", MPQ_FS_POSIX, errno);
-    }
-    if (!r->primary.operation) {
-        int probe = mpq_filesystem__directory(r, fd, ".", false);
-        if (probe >= 0) {
-            mpq_filesystem__release(r, probe, MPQ_FS_RESOLVED);
-        }
-    }
 }
 
 /* The trusted root may cross mounts. Relative components, including reopens, may not. */
@@ -556,7 +412,12 @@ mpq_filesystem__open(const char *path, mpq_filesystem_root_s **result)
     int fd = mpq_filesystem__directory(&r, AT_FDCWD, copy, false);
     free(copy);
     if (fd >= 0) {
-        mpq_filesystem__qualify(&r, fd);
+
+        /* Check restricted traversal even when no member needs a child directory. */
+        int probe = mpq_filesystem__directory(&r, fd, ".", false);
+        if (probe >= 0) {
+            mpq_filesystem__release(&r, probe, MPQ_FS_RESOLVED);
+        }
         if (r.primary.operation) {
             mpq_filesystem__release(&r, fd, MPQ_FS_RESOLVED);
             return r;

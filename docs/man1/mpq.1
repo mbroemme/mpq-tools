@@ -217,12 +217,13 @@ candidate the original error stands; a failed recovery ends extraction.
 .TP
 .B \-\-preserve\-paths
 Use resolved member paths without replacing existing entries.
-This mode requires a compatible Linux build and a local ext4 or tmpfs
-destination that passes the runtime filesystem checks.
-The kernel must support mount identification and restricted directory
-traversal. The process must be able to read its mount information.
-The destination filesystem must support hard links to publish completed
-files without replacing existing entries.
+This mode requires a compatible Linux build and a kernel that supports
+restricted directory traversal.
+.B mpq
+does not filter destinations by filesystem type.
+The destination must support the required operations, including hard
+links to publish completed files. An unsupported operation can fail
+after earlier files have been published.
 .IP ""
 For each member, use the first matching listfile name, giving external
 listfiles precedence. If none matches, use the explicit name supplied with

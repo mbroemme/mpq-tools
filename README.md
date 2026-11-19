@@ -241,10 +241,15 @@ not identify the payload type. Successful extraction replaces an existing
 file of the same generated name, even on repeated selections. This mode
 reads listfiles only if you supply `--listfile PATH`.
 
-Resolved-path extraction requires a Linux build with the necessary system
-interfaces and a local ext4 or tmpfs destination that passes the runtime
-filesystem checks. Use a directory tree you control. Keep the archive,
-directory hierarchy and mounts stable throughout extraction.
+Resolved-path extraction requires a compatible Linux build and a kernel
+that supports restricted directory traversal. Use a directory tree you
+control on trusted local storage. Keep the archive, directory hierarchy
+and mounts stable throughout extraction. Remote filesystems are unsupported.
+
+`mpq` does not filter destinations by filesystem type. The destination
+must support the required operations, including hard links for publication.
+Below the extraction directory, `mpq` refuses to follow symbolic links or
+cross mount points, including bind mounts.
 
 With `--preserve-paths`, `mpq` reads the internal listfile automatically
 after any explicit listfiles. It uses the first matching name as the output
