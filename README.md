@@ -35,6 +35,8 @@ Battle.net Edition, Warcraft III, and World of Warcraft.
   available decryption context.
 * Stream archive members without requiring a complete member buffer in
   the utility.
+* Preserve resolved member paths on Linux and Windows without replacing
+  existing files.
 * Publish extracted files from temporary output, preserving existing
   destinations if extraction fails before publication.
 * Provide a unified command-line interface with consistent diagnostics and
@@ -117,8 +119,6 @@ check the installed program:
 .\install-msvc\bin\mpq.exe --version
 ```
 
-Native MSVC runtime qualification is pending.
-
 ## Usage
 
 ```text
@@ -141,6 +141,12 @@ is a literal archive pathname.
 
 Long options that take an argument accept either a space or an equals sign
 between the option and its argument.
+
+On Windows, use ASCII for commands, options and index digits. Wildcards
+are literal. Archive paths, external listfile paths and explicit member
+names must be representable without loss in the active Windows ANSI code
+page. The extraction directory can contain Unicode characters outside
+that code page.
 
 For `list` and `extract`, use `-i INDEX` or `--index INDEX`
 with an unsigned 32-bit decimal index. Index 0 selects the first
@@ -222,6 +228,9 @@ mpq list -i 0 --index 2 first.mpq
 mpq list --listfile names.txt first.mpq
 mpq --verbose list first.mpq
 
+mkdir output
+mpq extract --preserve-paths -C output first.mpq
+
 mkdir extracted
 cd extracted
 mpq extract --name large.bin ../first.mpq
@@ -241,26 +250,25 @@ not identify the payload type. Successful extraction replaces an existing
 file of the same generated name, even on repeated selections. This mode
 reads listfiles only if you supply `--listfile PATH`.
 
-Resolved-path extraction is available on compatible Linux builds. Use a
-directory tree you control on trusted local storage. Keep the archive,
-directory hierarchy and mounts stable throughout extraction. The destination
-must support the required operations, including hard links for publication.
-`mpq` does not filter by filesystem type. Remote filesystems are unsupported.
-
-Below the extraction directory, `mpq` refuses to follow symbolic links but
-can cross existing mounts, including bind mounts. These can direct files
-to another directory or storage volume. If you cannot trust the entire
-tree, use an empty, private directory without unexpected mounts.
-
-With `--preserve-paths`, `mpq` reads the internal listfile automatically
+On Linux and Windows, use `--preserve-paths` to preserve resolved member
+paths during extraction.
+In this mode, `mpq` reads the internal listfile automatically
 after any explicit listfiles. It uses the first matching name as the output
 path. If no mapping exists, it uses the name supplied with `--name` or
 falls back to the generated filename.
 
-In this mode, use `-C DIR` or `--directory DIR` to select an existing
-directory instead of the current one. Before writing, `mpq` rejects unsafe,
+Use `-C DIR` or `--directory DIR` to select an existing
+directory instead of the current one. Relative archive and listfile paths
+still refer to the working directory. Before writing, `mpq` rejects unsafe,
 duplicate or conflicting paths. It creates missing intermediate directories
 and never replaces an existing entry, even for a generated fallback.
+
+Use a trusted local directory tree. Keep the archive, working directory,
+destination hierarchy and mounts stable throughout extraction. The
+selected directory itself cannot be a symbolic link. Below it, `mpq`
+rejects symbolic links and, on Windows, junctions and other reparse
+points. Linux bind mounts can redirect output. If in doubt, start with
+an empty private directory without unexpected mounts.
 
 Both modes stream each member to a temporary file and publish it only
 after successful decoding and closure of both streams. Unless quiet,
@@ -274,6 +282,19 @@ file's restrictive mode, normally `0600`. Cleanup failures are reported.
 Abnormal termination can leave temporary files behind.
 
 ## Limitations
+
+Resolved extraction requires compatible local storage. On Linux, the
+destination must support hard links. Remote filesystems and concurrent
+changes to the destination tree are unsupported.
+
+On Windows, use an ordinary relative path or a full local drive path for
+the destination. Avoid parent navigation, device names, trailing spaces
+or periods, and paths beyond the ordinary Windows length limit. UNC and
+extended-length paths are unsupported. Resolved member paths must use
+printable ASCII on both platforms. On Windows, a short name that refers
+to a different directory spelling is rejected in a member path. A rare
+name collision can briefly expose an empty destination before extraction
+stops. If cleanup fails, the empty file may remain.
 
 The utility provides read-only archive operations. Archive and compression
 support depends on the linked libmpq. Extraction uses its public streaming

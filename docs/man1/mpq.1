@@ -19,7 +19,7 @@
 .\" License along with this manual; if not, write to the Free
 .\" Software Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111,
 .\" USA.
-.TH MPQ 1 "2026-12-15" "mpq-tools" "User Commands"
+.TH MPQ 1 "2026-12-22" "mpq-tools" "User Commands"
 .SH NAME
 mpq \- inspect MoPaQ archives and extract their members
 .SH SYNOPSIS
@@ -41,7 +41,13 @@ as literal archive paths. A lone
 .B \-
 is a literal archive path.
 .PP
-Long options that take an argument accept either a space or an equals sign between the option and its argument.
+Long options that take an argument accept either a space or an equals sign
+between the option and its argument.
+.PP
+On Windows, use ASCII for commands, options and index digits.
+Wildcards are literal. Archive paths, external listfile paths and explicit
+member names must be representable without loss in the active Windows
+ANSI code page. This restriction does not apply to the extraction directory.
 .PP
 Requested data, help and version information go to standard output.
 Errors and verbose diagnostics go to standard error.
@@ -217,11 +223,11 @@ candidate the original error stands; a failed recovery ends extraction.
 .TP
 .B \-\-preserve\-paths
 Use resolved member paths without replacing existing entries.
-This mode is available on compatible Linux builds.
+This mode is available on Linux and Windows.
 .B mpq
 does not filter destinations by filesystem type.
-The destination must support the required operations, including hard
-links to publish completed files. An unsupported operation can fail
+Linux requires hard links to publish completed files.
+An unsupported operation can fail
 after earlier files have been published.
 .IP ""
 For each member, use the first matching listfile name, giving external
@@ -253,13 +259,16 @@ directory. Identically spelled directories may be shared.
 These comparisons apply only within the selection. Distinct paths can
 reach the same file through a bind mount. The destination filesystem
 determines whether a path names an existing entry.
-Extraction refuses to replace such entries at publication, including
-when the destination uses a generated fallback.
+Extraction refuses to replace existing entries, even for generated
+fallback names. On Windows, a member directory must match its actual
+name, allowing ASCII case differences. A match through a short alias
+alone is insufficient. Literal short names are allowed.
 .TP
 .BI "\-C " DIR ", \-\-directory " DIR
 Extract into an existing directory instead of the current directory.
 Use at most once and only with
 .BR \-\-preserve\-paths .
+This option does not change where archive or listfile paths are resolved.
 The directory argument must be nonempty. A separate argument may start
 with a hyphen, but a directory named
 .B \-\-
@@ -268,8 +277,17 @@ requires the equals-separated form.
 The extraction directory itself cannot be a symbolic link.
 Choose a trusted path to it. Intermediate links in that path are followed.
 Below it, extraction creates missing directories and refuses to follow
-symbolic links. Existing mounts, including bind mounts, can direct
-extracted files to another directory or storage volume.
+symbolic links. Linux mounts, including bind mounts, can direct files
+to another directory or storage volume. On Windows, the extraction
+directory and member directories cannot be junctions or other reparse
+points.
+.IP ""
+Windows accepts Unicode directory names independently of the ANSI
+code page. Use an ordinary relative path or a full local drive path.
+Do not use parent navigation, drive-relative paths, device names,
+alternate data streams or components ending in a space or period.
+UNC and extended-length paths are unsupported. The complete output
+and temporary paths must each fit within 259 UTF-16 code units.
 .TP
 .BR \-q ", " \-\-quiet
 Suppress successful extraction notices. Errors remain visible.
@@ -281,13 +299,17 @@ cannot be combined.
 For resolved paths, use trusted local storage and control the entire
 destination tree, including any mounted directories. If you cannot
 verify this, use an empty, private directory without unexpected mounts.
-Keep the archive, directory hierarchy and mounts stable throughout extraction.
+Keep the archive, working directory, hierarchy and mounts stable throughout
+extraction.
 Remote filesystems and concurrent changes to the tree are unsupported.
 .PP
 Both modes stream each member in bounded chunks into an exclusively
 created temporary file. Publication requires successful decoding and
 closure of the member stream and output file.
-A failure before publication preserves the destination.
+A failure before publication preserves existing entries.
+In resolved mode on Windows, a name collision can briefly expose an
+empty file at the intended destination. Extraction stops before writing
+member data to that file. If cleanup fails, the empty file may remain.
 Unless quiet, successful publication prints
 .B Extracted:
 followed by the output path relative to the extraction directory.
@@ -359,13 +381,13 @@ $ mpq extract \-i 7 \-n large.bin archive.mpq
 # Supply names for encrypted member extraction
 $ mpq extract \-i 1 \-\-listfile names.txt archive.mpq
 
-# Extract using resolved member paths, where supported
+# Extract members using resolved archive paths
 $ mpq extract \-\-preserve\-paths archive.mpq
 
-# Extract into an existing directory, where supported
+# Extract into an existing destination directory
 $ mpq extract \-\-preserve\-paths \-C output archive.mpq
 
-# Supply an external listfile for resolved paths, where supported
+# Supply an external listfile for resolved paths
 $ mpq extract \-\-preserve\-paths \-\-listfile names.txt archive.mpq
 .fi
 .SH AUTHOR

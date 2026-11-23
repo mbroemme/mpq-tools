@@ -59,7 +59,7 @@
 bool
 mpq_filesystem__resolved_available(void)
 {
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
     return true;
 #else
     return false;
