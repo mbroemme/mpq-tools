@@ -81,11 +81,10 @@ mpq_path__component(const unsigned char *part, size_t length)
     return mpq_path__device(part, length) ? MPQ_PATH_DEVICE : MPQ_PATH_OK;
 }
 
-/* Validate all components before allocating and publishing a normalized spelling. */
-enum mpq_path_status
-mpq_path__normalize(const unsigned char *name, size_t length, char **result)
+/* Only original archive spellings may use backslashes as separators. */
+static enum mpq_path_status
+mpq_path__scan(const unsigned char *name, size_t length, bool canonical)
 {
-    *result = NULL;
     if (length == SIZE_MAX) {
         return MPQ_PATH_OVERFLOW;
     }
@@ -109,12 +108,34 @@ mpq_path__normalize(const unsigned char *name, size_t length, char **result)
             if (i == length) {
                 break;
             }
+            if (canonical && name[i] == '\\') {
+                return MPQ_PATH_PUNCTUATION;
+            }
             start = i + 1;
         } else if (name[i] < 0x20 || name[i] > 0x7e) {
             return MPQ_PATH_INVALID_BYTE;
         } else if (strchr("<>:\"|?*", name[i]) != NULL) {
             return MPQ_PATH_PUNCTUATION;
         }
+    }
+    return MPQ_PATH_OK;
+}
+
+/* Recheck the plan's NUL-terminated spelling without allocating a copy. */
+enum mpq_path_status
+mpq_path__validate(const char *path)
+{
+    return mpq_path__scan((const unsigned char *)path, strlen(path), true);
+}
+
+/* Validate all components before allocating and publishing a normalized spelling. */
+enum mpq_path_status
+mpq_path__normalize(const unsigned char *name, size_t length, char **result)
+{
+    *result = NULL;
+    enum mpq_path_status status = mpq_path__scan(name, length, false);
+    if (status != MPQ_PATH_OK) {
+        return status;
     }
 
     /* Separator substitution preserves length. Only the final NUL needs extra space. */

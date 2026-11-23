@@ -264,20 +264,10 @@ mpq_extract__open_exact(
     );
 }
 
-enum mpq_extract_spelling
-{
-    MPQ_EXTRACT_GENERATED,
-    MPQ_EXTRACT_MAPPED,
-    MPQ_EXTRACT_EXPLICIT
-};
-
 typedef struct
 {
     uint32_t index;
-    enum mpq_extract_spelling source;
-    const char *raw; /* Borrowed map or argv storage. Generate index names on demand. */
-    size_t length;
-    char *path;
+    char *path; /* Owned normalized destination, independent of the borrowed lookup name. */
     mpq_listfile_match_s named; /* Only explicit selectors have a verified reader identity. */
 } mpq_extract_destination_s;
 
@@ -487,26 +477,18 @@ mpq_extract__destination(
     }
 
     char generated[MPQ_GENERATED_FILENAME_SIZE];
-    const char *raw;
     mpq_listfile_match_s preferred;
-    if (mpq_listfile__preferred(map, row->index, &preferred)) {
-        row->source = MPQ_EXTRACT_MAPPED;
-        raw = row->raw = preferred.name;
-    } else if (row->named.name != NULL) {
-        row->source = MPQ_EXTRACT_EXPLICIT;
-        raw = row->raw = row->named.name;
-    } else {
-        row->source = MPQ_EXTRACT_GENERATED;
-        if (!mpq_extract__file_name(row->index, generated, sizeof(generated))) {
-            return MPQ_EXTRACT_PLAN_SIZE;
-        }
-        raw = generated;
+    const char *name =
+        mpq_listfile__preferred(map, row->index, &preferred) ? preferred.name : row->named.name;
+    if (name == NULL && !mpq_extract__file_name(row->index, generated, sizeof(generated))) {
+        return MPQ_EXTRACT_PLAN_SIZE;
     }
-    row->length = strlen(raw);
-    problem->reason = mpq_path__normalize((const unsigned char *)raw, row->length, &row->path);
+
+    const char *raw = name != NULL ? name : generated;
+    problem->reason = mpq_path__normalize((const unsigned char *)raw, strlen(raw), &row->path);
     if (problem->reason != MPQ_PATH_OK) {
         problem->first.index = row->index;
-        problem->raw = row->raw;
+        problem->raw = name;
         if (problem->reason == MPQ_PATH_OVERFLOW) {
             return MPQ_EXTRACT_PLAN_SIZE;
         }
@@ -589,6 +571,33 @@ mpq_extract__open_stream(
     return mpq_cli__library_ok(context, "open member stream", status);
 }
 
+/*
+ * Once opened, the reader belongs to the caller even if sizing fails.
+ * Each publication mode handles an unconsumed reader's close diagnostics.
+ */
+static bool
+mpq_extract__prepare(
+    const mpq_cli_context_s *context, mpq_archive_s *archive, const mpq_listfile_match_s *named,
+    const mpq_listfile_s *map, uint8_t *buffer, mpq_extract_payload_s *payload
+)
+{
+    mpq_stream_s *reader = NULL;
+    if (!mpq_extract__open_stream(context, archive, named, map, &reader)) {
+        return false;
+    }
+    *payload = (mpq_extract_payload_s){ .reader = reader, .size = -1, .buffer = buffer };
+    if (!mpq_cli__library_ok(
+            context, "obtain member stream size", libmpq__stream_size(reader, &payload->size)
+        )) {
+        return false;
+    }
+    if (payload->size < 0) {
+        mpq_cli__error(context, "negative member stream size");
+        return false;
+    }
+    return true;
+}
+
 /* The callback consumes the reader slot but only borrows the filesystem's FILE. */
 typedef struct
 {
@@ -653,19 +662,8 @@ mpq_extract__extract_file(
         return false;
     }
 
-    mpq_extract_writer_s writer = { .payload = { .buffer = buffer, .size = -1 } };
-    if (!mpq_extract__open_stream(context, archive, named, map, &writer.payload.reader)) {
-        return false;
-    }
-
-    bool ok = mpq_cli__library_ok(
-        context, "obtain member stream size",
-        libmpq__stream_size(writer.payload.reader, &writer.payload.size)
-    );
-    if (ok && writer.payload.size < 0) {
-        mpq_cli__error(context, "negative member stream size");
-        ok = false;
-    }
+    mpq_extract_writer_s writer = { 0 };
+    bool ok = mpq_extract__prepare(context, archive, named, map, buffer, &writer.payload);
     if (ok) {
         mpq_filesystem_result_s r =
             mpq_filesystem__publish_generated(&name, mpq_extract__writer, &writer);
@@ -908,33 +906,13 @@ mpq_extract__resolved_file(
 )
 {
     context.index = &row->index;
-    char generated[MPQ_GENERATED_FILENAME_SIZE];
-    const char *raw = row->raw;
-    if (row->source == MPQ_EXTRACT_GENERATED) {
-        if (!mpq_extract__file_name(row->index, generated, sizeof(generated))) {
-            mpq_cli__error(&context, "cannot generate member filename");
-            return false;
-        }
-        raw = generated;
-    }
-    mpq_extract_writer_s writer = { .payload = { .buffer = buffer, .size = -1 } };
-    if (!mpq_extract__open_stream(
-            &context, archive, row->named.name ? &row->named : NULL, map, &writer.payload.reader
-        )) {
-        return false;
-    }
-    bool ok = mpq_cli__library_ok(
-        &context, "obtain member stream size",
-        libmpq__stream_size(writer.payload.reader, &writer.payload.size)
+    mpq_extract_writer_s writer = { 0 };
+    bool ok = mpq_extract__prepare(
+        &context, archive, row->named.name ? &row->named : NULL, map, buffer, &writer.payload
     );
-    if (ok && writer.payload.size < 0) {
-        mpq_cli__error(&context, "negative member stream size");
-        ok = false;
-    }
     if (ok) {
-        mpq_filesystem_result_s r = mpq_filesystem__publish(
-            root, (const unsigned char *)raw, row->length, mpq_extract__writer, &writer
-        );
+        mpq_filesystem_result_s r =
+            mpq_filesystem__publish(root, row->path, mpq_extract__writer, &writer);
         if (r.phase == MPQ_FS_PUBLISHED && !quiet) {
             fputs("Extracted: ", stdout);
             mpq_cli__print_escaped(row->path);

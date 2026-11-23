@@ -25,6 +25,7 @@
 #endif
 
 #include "mpq-filesystem.h"
+#include "mpq-path.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -507,55 +508,40 @@ mpq_filesystem__temporary(mpq_filesystem_result_s *r, int parent, const char *le
     return NULL;
 }
 
-/* Retain the completed leaf after a successful link, including on cleanup failure. */
-static void
-mpq_filesystem__publish_relative(
-    mpq_filesystem_result_s *r, const mpq_filesystem_root_s *root, char *normalized,
-    mpq_filesystem_writer writer, void *context
-)
-{
-    int owned = -1;
-    char *leaf = mpq_filesystem__walk(r, root->fd, normalized, &owned);
-    int parent = owned < 0 ? root->fd : owned;
-    FILE *stream = leaf == NULL ? NULL : mpq_filesystem__temporary(r, parent, leaf);
-    if (stream != NULL) {
-        mpq_filesystem__finish_output(r, stream, writer, context, MPQ_FS_RESOLVED);
-        if (r->phase == MPQ_FS_CLOSED) {
-            if (linkat(parent, r->temporary, parent, leaf, 0) < 0) {
-                mpq_filesystem__record_error(r, "publish", MPQ_FS_POSIX, errno);
-            } else {
-                r->phase = MPQ_FS_PUBLISHED;
-            }
-        }
-    }
-    if (r->residue == MPQ_FS_PRESENT) {
-        int result = unlinkat(parent, r->temporary, 0);
-        mpq_filesystem__removal(r, result, "remove temporary");
-    }
-    if (owned >= 0) {
-        mpq_filesystem__release(r, owned, MPQ_FS_RESOLVED);
-    }
-}
-
-/*
- * Validate the raw archive spelling before filesystem work. The platform
- * borrows the normalized allocation until its resource cleanup completes.
- */
+/* Recheck the planned path before traversal. A successful link survives cleanup errors. */
 mpq_filesystem_result_s
 mpq_filesystem__publish(
-    const mpq_filesystem_root_s *root, const unsigned char *name, size_t length,
-    mpq_filesystem_writer writer, void *context
+    const mpq_filesystem_root_s *root, char *path, mpq_filesystem_writer writer, void *context
 )
 {
     mpq_filesystem_result_s r = { 0 };
-    char *normalized;
-    r.path_status = mpq_path__normalize(name, length, &normalized);
-    if (r.path_status != MPQ_PATH_OK) {
-        mpq_filesystem__record_error(&r, "normalize", MPQ_FS_POLICY, (uint32_t)r.path_status);
+    enum mpq_path_status status = mpq_path__validate(path);
+    if (status != MPQ_PATH_OK) {
+        mpq_filesystem__record_error(&r, "normalize", MPQ_FS_POLICY, (uint32_t)status);
         return r;
     }
-    mpq_filesystem__publish_relative(&r, root, normalized, writer, context);
-    free(normalized);
+
+    int owned = -1;
+    char *leaf = mpq_filesystem__walk(&r, root->fd, path, &owned);
+    int parent = owned < 0 ? root->fd : owned;
+    FILE *stream = leaf == NULL ? NULL : mpq_filesystem__temporary(&r, parent, leaf);
+    if (stream != NULL) {
+        mpq_filesystem__finish_output(&r, stream, writer, context, MPQ_FS_RESOLVED);
+        if (r.phase == MPQ_FS_CLOSED) {
+            if (linkat(parent, r.temporary, parent, leaf, 0) < 0) {
+                mpq_filesystem__record_error(&r, "publish", MPQ_FS_POSIX, errno);
+            } else {
+                r.phase = MPQ_FS_PUBLISHED;
+            }
+        }
+    }
+    if (r.residue == MPQ_FS_PRESENT) {
+        int result = unlinkat(parent, r.temporary, 0);
+        mpq_filesystem__removal(&r, result, "remove temporary");
+    }
+    if (owned >= 0) {
+        mpq_filesystem__release(&r, owned, MPQ_FS_RESOLVED);
+    }
     return r;
 }
 
@@ -578,13 +564,11 @@ mpq_filesystem__open(const char *path, mpq_filesystem_root_s **result)
 /* Refuse before borrowing the output writer or consuming its context. */
 mpq_filesystem_result_s
 mpq_filesystem__publish(
-    const mpq_filesystem_root_s *root, const unsigned char *name, size_t length,
-    mpq_filesystem_writer writer, void *context
+    const mpq_filesystem_root_s *root, char *path, mpq_filesystem_writer writer, void *context
 )
 {
     (void)root;
-    (void)name;
-    (void)length;
+    (void)path;
     (void)writer;
     (void)context;
     return mpq_filesystem__unavailable;

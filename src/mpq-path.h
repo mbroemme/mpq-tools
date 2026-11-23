@@ -44,4 +44,7 @@ enum mpq_path_status
  */
 enum mpq_path_status mpq_path__normalize(const unsigned char *name, size_t length, char **result);
 
+/* Borrow a NUL-terminated planned destination. Require canonical slash separators. */
+enum mpq_path_status mpq_path__validate(const char *path);
+
 #endif

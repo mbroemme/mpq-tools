@@ -25,8 +25,6 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#include "mpq-path.h"
-
 typedef struct mpq_filesystem_root mpq_filesystem_root_s;
 
 enum mpq_filesystem_phase
@@ -43,12 +41,11 @@ enum mpq_filesystem_domain
     MPQ_FS_POSIX,
     MPQ_FS_CRT,
     MPQ_FS_WIN32,
-    MPQ_FS_NT,
-    MPQ_FS_WRITER,
+    MPQ_FS_WRITER = 5, /* Preserve existing diagnostic domain values. */
     MPQ_FS_POLICY
 };
 
-/* Store signed writer and NT values as their original 32-bit bit patterns. */
+/* Store signed writer values as their original 32-bit bit patterns. */
 typedef struct
 {
     const char *operation;
@@ -70,7 +67,6 @@ enum mpq_filesystem_residue
 typedef struct
 {
     enum mpq_filesystem_phase phase;
-    enum mpq_path_status path_status;
     mpq_filesystem_error_s primary;
     unsigned secondary_count;
     bool secondary_truncated; /* Further errors were observed after the array filled. */
@@ -105,10 +101,13 @@ mpq_filesystem_result_s mpq_filesystem__publish_generated(
     const mpq_filesystem_generated_s *name, mpq_filesystem_writer writer, void *context
 );
 
-/* Validate the raw span before any member filesystem operation. */
+/*
+ * Exclusively borrow the plan's writable, NUL-terminated normalized path.
+ * Traversal restores each separator before cleanup, writer entry or return.
+ * The plan retains ownership. Never pass raw archive or request storage.
+ */
 mpq_filesystem_result_s mpq_filesystem__publish(
-    const mpq_filesystem_root_s *root, const unsigned char *name, size_t length,
-    mpq_filesystem_writer writer, void *context
+    const mpq_filesystem_root_s *root, char *path, mpq_filesystem_writer writer, void *context
 );
 
 /* Consume the root even when releasing its native handle reports an error. */
