@@ -51,7 +51,7 @@ enum mpq_cli_selector_kind
     MPQ_CLI_NAME
 };
 
-/* A name borrows its original argv bytes for the lifetime of the request. */
+/* A name borrows the original operand bytes or their lossless Windows encoding. */
 typedef struct mpq_cli_selector
 {
     enum mpq_cli_selector_kind kind;
@@ -62,16 +62,25 @@ typedef struct mpq_cli_selector
     } value;
 } mpq_cli_selector_s;
 
-/* The request owns the ordered selector and listfile vectors. Paths borrow argv strings. */
+/*
+ * The request owns both ordered vectors. Strings borrow argv on Unix.
+ * On Windows the request also owns the encoded operands and archive vector.
+ */
 typedef struct mpq_cli_request
 {
     enum mpq_cli_command command;
     enum mpq_cli_action action;
     bool quiet;
     bool preserve_paths;
-    const char *directory; /* Borrowed from argv. */
+    const char *directory; /* UTF-8 on Windows, original bytes elsewhere. */
     bool verbose;
+#ifdef _WIN32
+    struct mpq_cli_operand *operands;
+    size_t operand_count;
+    const char **archives;
+#else
     char *const *archives;
+#endif
     size_t archive_count;
     mpq_cli_selector_s *selectors;
     size_t selector_count;
@@ -88,6 +97,9 @@ typedef struct mpq_cli_context
     const uint32_t *index;
     bool escape_paths;
 } mpq_cli_context_s;
+
+/* Borrow the libmpq pathname for a valid archive index until request cleanup. */
+const char *mpq_cli__archive_path(const mpq_cli_request_s *request, size_t index);
 
 /* Start a diagnostic line for the borrowed archive and optional member context. */
 void mpq_cli__error_prefix(const mpq_cli_context_s *context);

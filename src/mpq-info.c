@@ -46,7 +46,9 @@ mpq_info__savings(const mpq_info_sizes_s *sizes, char result[MPQ_INFO_SAVINGS_SI
 
 /* Collect and close before writing the archive block or the preceding blank line. */
 static bool
-mpq_info__archive_info(const mpq_cli_context_s *context, size_t number, size_t count, bool separate)
+mpq_info__archive_info(
+    const mpq_cli_context_s *context, const char *path, size_t number, size_t count, bool separate
+)
 {
     mpq_info_sizes_s sizes = { 0 };
     libmpq__off_t offset;
@@ -55,9 +57,7 @@ mpq_info__archive_info(const mpq_cli_context_s *context, size_t number, size_t c
     uint32_t raw_chunk_size = 0;
     mpq_archive_s *archive;
 
-    if (!mpq_cli__library_ok(
-            context, "open archive", libmpq__archive_open(&archive, context->archive, -1)
-        )) {
+    if (!mpq_cli__library_ok(context, "open archive", libmpq__archive_open(&archive, path, -1))) {
         return false;
     }
 
@@ -136,7 +136,9 @@ mpq_info__run(const char *program, const mpq_cli_request_s *request)
         if (request->verbose) {
             fprintf(stderr, "%s info: '%s': reading archive information\n", program, archive);
         }
-        if (mpq_info__archive_info(&context, i + 1, request->archive_count, printed)) {
+        if (mpq_info__archive_info(
+                &context, mpq_cli__archive_path(request, i), i + 1, request->archive_count, printed
+            )) {
             printed = true;
         } else {
             result = MPQ_CLI_FAILURE;

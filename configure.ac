@@ -6,6 +6,7 @@ AC_CANONICAL_HOST
 
 # initialize autoconf and automake system.
 AM_INIT_AUTOMAKE([foreign])
+AM_CONDITIONAL([MINGW], [case "$host_os" in mingw*) true ;; *) false ;; esac])
 AC_CONFIG_HEADERS([config.h])
 
 # Check for the required build tools.

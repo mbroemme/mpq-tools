@@ -240,7 +240,10 @@ mpq_list__run(const char *program, const mpq_cli_request_s *request)
     }
     mpq_cli_context_s context = { program, request->command, path, NULL, false };
     mpq_archive_s *archive;
-    if (!mpq_cli__library_ok(&context, "open archive", libmpq__archive_open(&archive, path, -1))) {
+    if (!mpq_cli__library_ok(
+            &context, "open archive",
+            libmpq__archive_open(&archive, mpq_cli__archive_path(request, 0), -1)
+        )) {
         return MPQ_CLI_FAILURE;
     }
 

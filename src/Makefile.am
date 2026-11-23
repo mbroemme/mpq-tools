@@ -16,6 +16,11 @@
 # Build the unified command-line utility.
 bin_PROGRAMS = mpq
 
+# Select the wide console startup object for MinGW.
+if MINGW
+mpq_LDFLAGS = -municode
+endif
+
 # Compiler and linker flags for libmpq.
 AM_CPPFLAGS = $(LIBMPQ_CFLAGS)
 LDADD = $(LIBMPQ_LIBS)
