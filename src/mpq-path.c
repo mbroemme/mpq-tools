@@ -47,7 +47,7 @@ mpq_path__equal(const unsigned char *stem, size_t length, const char *device)
 }
 
 /* Examine only the stem before the first dot, ignoring its trailing ASCII spaces. */
-static bool
+bool
 mpq_path__device(const unsigned char *part, size_t length)
 {
     size_t stem = 0;

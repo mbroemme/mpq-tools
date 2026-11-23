@@ -81,11 +81,12 @@ typedef struct
  */
 typedef int (*mpq_filesystem_writer)(FILE *stream, void *context);
 
-/* Report compiled support only. Opening a root still requires runtime checks. */
+/* Report command availability. Opening a root still requires runtime checks. */
 bool mpq_filesystem__resolved_available(void);
 
 /*
- * Borrow the original Unix path bytes. Unavailable builds do not interpret path.
+ * Borrow Unix path bytes or strict UTF-8 on Windows. The caller must keep
+ * the local tree, working directory and mount topology stable.
  * On success the caller owns *result. On failure it is NULL.
  */
 mpq_filesystem_result_s mpq_filesystem__open(const char *path, mpq_filesystem_root_s **result);

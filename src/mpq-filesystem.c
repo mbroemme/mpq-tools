@@ -33,10 +33,11 @@
 
 #ifdef _WIN32
 
-/* CRT descriptor operations and Win32 destination replacement. */
+/* CRT stream ownership and Win32 destination operations. */
 #include <fcntl.h>
 #include <io.h>
 #include <sys/stat.h>
+#include <wchar.h>
 
 #ifndef NOGDI
 #define NOGDI
@@ -542,6 +543,490 @@ mpq_filesystem__publish(
     if (owned >= 0) {
         mpq_filesystem__release(&r, owned, MPQ_FS_RESOLVED);
     }
+    return r;
+}
+
+#elif defined(_WIN32)
+
+/* The trusted tree stays stable. A checked spelling does not anchor later opens. */
+struct mpq_filesystem_root
+{
+    wchar_t path[MAX_PATH];
+};
+
+/* Inspect only the final entry of an already checked prefix. */
+static HANDLE
+mpq_filesystem__attributes(const wchar_t *path)
+{
+    return CreateFileW(
+        path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL
+    );
+}
+
+/* Release the native owner exactly once, including on inspection failure. */
+static bool
+mpq_filesystem__release_handle(mpq_filesystem_result_s *r, HANDLE handle)
+{
+    if (!CloseHandle(handle)) {
+        mpq_filesystem__record_error(r, "close handle", MPQ_FS_WIN32, GetLastError());
+        return false;
+    }
+    return true;
+}
+
+/* Require a usable disk identity. Callers apply their own directory requirements. */
+static bool
+mpq_filesystem__inspect(mpq_filesystem_result_s *r, HANDLE handle, BY_HANDLE_FILE_INFORMATION *id)
+{
+    SetLastError(ERROR_SUCCESS);
+    DWORD type = GetFileType(handle);
+    if (type != FILE_TYPE_DISK) {
+        DWORD error = GetLastError();
+        if (type == FILE_TYPE_UNKNOWN && error) {
+            mpq_filesystem__record_error(r, "get file type", MPQ_FS_WIN32, error);
+        } else {
+            mpq_filesystem__record_error(r, "disk object required", MPQ_FS_POLICY, type);
+        }
+        return false;
+    }
+    DWORD flags;
+    if (!GetHandleInformation(handle, &flags)) {
+        mpq_filesystem__record_error(r, "inspect handle", MPQ_FS_WIN32, GetLastError());
+        return false;
+    }
+    if (flags & HANDLE_FLAG_INHERIT) {
+        mpq_filesystem__record_error(r, "inheritable handle", MPQ_FS_POLICY, flags);
+        return false;
+    }
+    if (!GetFileInformationByHandle(handle, id)) {
+        mpq_filesystem__record_error(r, "inspect entry", MPQ_FS_WIN32, GetLastError());
+        return false;
+    }
+    if (id->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+        mpq_filesystem__record_error(r, "reparse point", MPQ_FS_POLICY, id->dwFileAttributes);
+        return false;
+    }
+    if (!(id->nFileIndexHigh | id->nFileIndexLow)) {
+        mpq_filesystem__record_error(r, "missing file identity", MPQ_FS_POLICY, EINVAL);
+        return false;
+    }
+    return true;
+}
+
+/* File indices are comparable only on the same volume. */
+static bool
+mpq_filesystem__same(const BY_HANDLE_FILE_INFORMATION *a, const BY_HANDLE_FILE_INFORMATION *b)
+{
+    return a->dwVolumeSerialNumber == b->dwVolumeSerialNumber &&
+           a->nFileIndexHigh == b->nFileIndexHigh && a->nFileIndexLow == b->nFileIndexLow;
+}
+
+/* Only a missing final member component permits creation. Always inspect the reopen. */
+static bool
+mpq_filesystem__directory(
+    mpq_filesystem_result_s *r, const wchar_t *path, bool create, BY_HANDLE_FILE_INFORMATION *id
+)
+{
+    HANDLE handle = mpq_filesystem__attributes(path);
+    if (handle == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        if (!create || error != ERROR_FILE_NOT_FOUND) {
+            mpq_filesystem__record_error(r, "open directory", MPQ_FS_WIN32, error);
+            return false;
+        }
+        if (!CreateDirectoryW(path, NULL)) {
+            error = GetLastError();
+            if (error != ERROR_ALREADY_EXISTS) {
+                mpq_filesystem__record_error(r, "create directory", MPQ_FS_WIN32, error);
+                return false;
+            }
+        }
+        handle = mpq_filesystem__attributes(path);
+        if (handle == INVALID_HANDLE_VALUE) {
+            mpq_filesystem__record_error(r, "reopen directory", MPQ_FS_WIN32, GetLastError());
+            return false;
+        }
+    }
+    if (mpq_filesystem__inspect(r, handle, id) &&
+        !(id->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        mpq_filesystem__record_error(r, "directory required", MPQ_FS_POLICY, ENOTDIR);
+    }
+    mpq_filesystem__release_handle(r, handle);
+    return !r->primary.operation;
+}
+
+/* Fold only the ASCII letters used by member names and DOS drive letters. */
+static wchar_t
+mpq_filesystem__upper(wchar_t c)
+{
+    return c >= L'a' && c <= L'z' ? (wchar_t)(c - L'a' + L'A') : c;
+}
+
+/* Check ordinary DOS input before GetFullPathNameW can erase ambiguous components. */
+static bool
+mpq_filesystem__root_spelling(const wchar_t *path)
+{
+    const wchar_t *p = path;
+    if (!*p) {
+        return false;
+    }
+    if (p[1] == L':') {
+        wchar_t drive = mpq_filesystem__upper(p[0]);
+        if (drive < L'A' || drive > L'Z' || (p[2] != L'\\' && p[2] != L'/')) {
+            return false;
+        }
+        p += 3;
+    }
+    while (*p) {
+        size_t n = wcscspn(p, L"\\/");
+        if (!n) {
+            return false;
+        }
+        if (n == 1 && *p == L'.') {
+            if (p != path && p[n] && p[n + 1]) {
+                return false;
+            }
+        } else {
+            if (p[n - 1] == L'.' || p[n - 1] == L' ') {
+                return false;
+            }
+
+            /* DOS also recognizes superscript digits in COM and LPT device names. */
+            unsigned char part[MAX_PATH];
+            for (size_t i = 0; i < n; ++i) {
+                if (p[i] < 32 || wcschr(L":*?\"<>|", p[i])) {
+                    return false;
+                }
+                if (wcschr(L"\x00b9\x00b2\x00b3", p[i])) {
+                    part[i] = '1';
+                } else {
+                    part[i] = p[i] < 128 ? (unsigned char)p[i] : 127;
+                }
+            }
+            if (mpq_path__device(part, n)) {
+                return false;
+            }
+        }
+        p += n;
+        if (*p) {
+            ++p;
+        }
+    }
+    return true;
+}
+
+/* Decode the CLI destination independently of the ACP and verify even an empty plan. */
+mpq_filesystem_result_s
+mpq_filesystem__open(const char *path, mpq_filesystem_root_s **result)
+{
+    mpq_filesystem_result_s r = { 0 };
+    *result = NULL;
+    wchar_t input[MAX_PATH];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, input, MAX_PATH)) {
+        mpq_filesystem__record_error(&r, "decode directory", MPQ_FS_WIN32, GetLastError());
+        return r;
+    }
+    if (!mpq_filesystem__root_spelling(input)) {
+        mpq_filesystem__record_error(&r, "invalid directory path", MPQ_FS_POLICY, EINVAL);
+        return r;
+    }
+    mpq_filesystem_root_s *root = malloc(sizeof(*root));
+    if (!root) {
+        mpq_filesystem__record_error(&r, "allocate root", MPQ_FS_CRT, ENOMEM);
+        return r;
+    }
+    DWORD n = GetFullPathNameW(input, MAX_PATH, root->path, NULL);
+    if (!n) {
+        mpq_filesystem__record_error(&r, "resolve directory", MPQ_FS_WIN32, GetLastError());
+    } else if (n >= MAX_PATH || n < 3 || root->path[1] != L':' || root->path[2] != L'\\') {
+        mpq_filesystem__record_error(&r, "unsupported directory path", MPQ_FS_POLICY, EINVAL);
+    } else {
+        while (n > 3 && root->path[n - 1] == L'\\') {
+            root->path[--n] = L'\0';
+        }
+        BY_HANDLE_FILE_INFORMATION id;
+        if (mpq_filesystem__directory(&r, root->path, false, &id)) {
+            *result = root;
+            return r;
+        }
+    }
+    free(root);
+    return r;
+}
+
+/* Inspection already consumed the handle. Only the absolute spelling remains. */
+mpq_filesystem_error_s
+mpq_filesystem__close(mpq_filesystem_root_s *root)
+{
+    free(root);
+    return (mpq_filesystem_error_s){ 0 };
+}
+
+/* Bind the enumerated long name to the inspected entry. A literal tilde is ordinary. */
+static bool
+mpq_filesystem__component(mpq_filesystem_result_s *r, const wchar_t *path, size_t start)
+{
+    BY_HANDLE_FILE_INFORMATION id, actual;
+    if (!mpq_filesystem__directory(r, path, true, &id)) {
+        return false;
+    }
+    WIN32_FIND_DATAW data;
+    HANDLE search = FindFirstFileW(path, &data);
+    if (search == INVALID_HANDLE_VALUE) {
+        mpq_filesystem__record_error(r, "find directory", MPQ_FS_WIN32, GetLastError());
+        return false;
+    }
+    if (!FindClose(search)) {
+        mpq_filesystem__record_error(r, "close directory search", MPQ_FS_WIN32, GetLastError());
+        return false;
+    }
+    size_t n = wcslen(data.cFileName);
+    if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !n || n >= MAX_PATH - start) {
+        mpq_filesystem__record_error(r, "invalid directory entry", MPQ_FS_POLICY, EINVAL);
+        return false;
+    }
+    wchar_t full[MAX_PATH];
+    wmemcpy(full, path, start);
+    wmemcpy(full + start, data.cFileName, n + 1);
+    if (!mpq_filesystem__directory(r, full, false, &actual)) {
+        return false;
+    }
+    if (!mpq_filesystem__same(&id, &actual)) {
+        mpq_filesystem__record_error(r, "directory identity mismatch", MPQ_FS_POLICY, EINVAL);
+        return false;
+    }
+    const wchar_t *leaf = path + start;
+    size_t i = 0;
+    while (leaf[i] && mpq_filesystem__upper(leaf[i]) == mpq_filesystem__upper(data.cFileName[i])) {
+        ++i;
+    }
+    if (leaf[i] || data.cFileName[i]) {
+        mpq_filesystem__record_error(r, "directory spelling mismatch", MPQ_FS_POLICY, EINVAL);
+        return false;
+    }
+    return true;
+}
+
+enum mpq_filesystem_lookup
+{
+    MPQ_FS_INCONCLUSIVE,
+    MPQ_FS_ABSENT,
+    MPQ_FS_OCCUPIED,
+    MPQ_FS_SELF_ALIAS
+};
+
+/* Only a missing final entry establishes absence under the verified parent. */
+static enum mpq_filesystem_lookup
+mpq_filesystem__lookup(
+    mpq_filesystem_result_s *r, const wchar_t *path, const BY_HANDLE_FILE_INFORMATION *stage
+)
+{
+    HANDLE handle = mpq_filesystem__attributes(path);
+    if (handle == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND) {
+            return MPQ_FS_ABSENT;
+        }
+        mpq_filesystem__record_error(r, "inspect spelling", MPQ_FS_WIN32, error);
+        return MPQ_FS_INCONCLUSIVE;
+    }
+    BY_HANDLE_FILE_INFORMATION found;
+    enum mpq_filesystem_lookup state = MPQ_FS_INCONCLUSIVE;
+    if (mpq_filesystem__inspect(r, handle, &found)) {
+        if (stage->dwVolumeSerialNumber != found.dwVolumeSerialNumber) {
+            mpq_filesystem__record_error(r, "volume mismatch", MPQ_FS_POLICY, EINVAL);
+        } else {
+            state = mpq_filesystem__same(stage, &found) ? MPQ_FS_SELF_ALIAS : MPQ_FS_OCCUPIED;
+        }
+    }
+    return mpq_filesystem__release_handle(r, handle) ? state : MPQ_FS_INCONCLUSIVE;
+}
+
+/* Never delete through the destination or through an unverified temporary spelling. */
+static void
+mpq_filesystem__discard(
+    mpq_filesystem_result_s *r, const wchar_t *temporary, const wchar_t *target,
+    const BY_HANDLE_FILE_INFORMATION *stage, enum mpq_filesystem_lookup guard
+)
+{
+    enum mpq_filesystem_lookup current = mpq_filesystem__lookup(r, temporary, stage);
+    if (current != MPQ_FS_SELF_ALIAS) {
+        mpq_filesystem__record_error(r, "temporary ownership unresolved", MPQ_FS_POLICY, EINVAL);
+        r->residue = MPQ_FS_UNCERTAIN;
+    } else {
+        if (!DeleteFileW(temporary)) {
+            mpq_filesystem__record_error(r, "remove temporary", MPQ_FS_WIN32, GetLastError());
+        }
+        current = mpq_filesystem__lookup(r, temporary, stage);
+        if (current == MPQ_FS_ABSENT) {
+            r->residue = MPQ_FS_NONE;
+        } else {
+            r->residue = current == MPQ_FS_SELF_ALIAS ? MPQ_FS_PRESENT : MPQ_FS_UNCERTAIN;
+            mpq_filesystem__record_error(r, "verify temporary removal", MPQ_FS_POLICY, EIO);
+        }
+    }
+    if (guard == MPQ_FS_SELF_ALIAS || (guard == MPQ_FS_INCONCLUSIVE && r->residue != MPQ_FS_NONE)) {
+        enum mpq_filesystem_lookup visible = mpq_filesystem__lookup(r, target, stage);
+        if (visible == MPQ_FS_SELF_ALIAS) {
+            mpq_filesystem__record_error(r, "empty destination remains", MPQ_FS_POLICY, EEXIST);
+        } else if (guard == MPQ_FS_SELF_ALIAS && visible == MPQ_FS_OCCUPIED) {
+            mpq_filesystem__record_error(r, "destination identity changed", MPQ_FS_POLICY, EINVAL);
+        }
+    }
+}
+
+/* Use 40 random bits in a short-compatible sibling distinct under ASCII folding. */
+static HANDLE
+mpq_filesystem__temporary(
+    mpq_filesystem_result_s *r, wchar_t *temporary, size_t start, wchar_t first
+)
+{
+    for (unsigned attempt = 0; attempt < 16; ++attempt) {
+        unsigned a = 0, b = 0;
+        int error = rand_s(&a);
+        if (!error) {
+            error = rand_s(&b);
+        }
+        if (error) {
+            mpq_filesystem__record_error(r, "temporary entropy", MPQ_FS_CRT, error);
+            return INVALID_HANDLE_VALUE;
+        }
+        int n = snprintf(
+            r->temporary, sizeof(r->temporary), "%c%07X.%03X",
+            mpq_filesystem__upper(first) == L'W' ? 'Q' : 'W', a & 0xfffffff, b & 0xfff
+        );
+        if (n != 12) {
+            mpq_filesystem__record_error(r, "format temporary", MPQ_FS_CRT, EINVAL);
+            return INVALID_HANDLE_VALUE;
+        }
+        for (int i = 0; i <= n; ++i) {
+            temporary[start + i] = (wchar_t)r->temporary[i];
+        }
+        HANDLE handle = CreateFileW(
+            temporary, GENERIC_WRITE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ, NULL, CREATE_NEW,
+            FILE_FLAG_OPEN_REPARSE_POINT, NULL
+        );
+        if (handle != INVALID_HANDLE_VALUE) {
+            r->phase = MPQ_FS_TEMPORARY;
+            r->residue = MPQ_FS_PRESENT;
+            return handle;
+        }
+        DWORD code = GetLastError();
+        if (code != ERROR_FILE_EXISTS && code != ERROR_ALREADY_EXISTS) {
+            mpq_filesystem__record_error(r, "create temporary", MPQ_FS_WIN32, code);
+            return INVALID_HANDLE_VALUE;
+        }
+    }
+    mpq_filesystem__record_error(r, "temporary collisions", MPQ_FS_WIN32, ERROR_FILE_EXISTS);
+    return INVALID_HANDLE_VALUE;
+}
+
+/* Consume the handle via its current owner, transferring it only on success. */
+static FILE *
+mpq_filesystem__stream(mpq_filesystem_result_s *r, HANDLE handle)
+{
+    int fd = _open_osfhandle((intptr_t)handle, _O_BINARY | _O_WRONLY | _O_NOINHERIT);
+    if (fd < 0) {
+        mpq_filesystem__record_error(r, "attach descriptor", MPQ_FS_CRT, errno);
+        mpq_filesystem__release_handle(r, handle);
+        return NULL;
+    }
+    return mpq_filesystem__attach(r, fd, MPQ_FS_RESOLVED);
+}
+
+/* Widen validated ASCII components and return the leaf offset, or zero on error. */
+static size_t
+mpq_filesystem__walk(
+    mpq_filesystem_result_s *r, const mpq_filesystem_root_s *root, const char *path, wchar_t *target
+)
+{
+    size_t n = wcslen(root->path);
+    size_t start = n + (root->path[n - 1] != L'\\');
+    size_t length = strlen(path);
+    const char *slash = strrchr(path, '/');
+    if (length >= MAX_PATH - start ||
+        start + (slash ? (size_t)(slash + 1 - path) : 0) + 12 >= MAX_PATH) {
+        mpq_filesystem__record_error(r, "destination too long", MPQ_FS_POLICY, ENAMETOOLONG);
+        return 0;
+    }
+    wmemcpy(target, root->path, n);
+    target[start - 1] = L'\\';
+    n = start;
+    for (const char *p = path; *p; ++p) {
+        if (*p == '/') {
+            target[n] = L'\0';
+            if (!mpq_filesystem__component(r, target, start)) {
+                return 0;
+            }
+            target[n++] = L'\\';
+            start = n;
+        } else {
+            target[n++] = (wchar_t)*p;
+        }
+    }
+    target[n] = L'\0';
+    return start;
+}
+
+/* Only a complete, closed stream can be published, without replacing an occupant. */
+mpq_filesystem_result_s
+mpq_filesystem__publish(
+    const mpq_filesystem_root_s *root, char *path, mpq_filesystem_writer writer, void *context
+)
+{
+    mpq_filesystem_result_s r = { 0 };
+    enum mpq_path_status status = mpq_path__validate(path);
+    if (status != MPQ_PATH_OK) {
+        mpq_filesystem__record_error(&r, "normalize", MPQ_FS_POLICY, (uint32_t)status);
+        return r;
+    }
+    wchar_t target[MAX_PATH], temporary[MAX_PATH];
+    size_t start = mpq_filesystem__walk(&r, root, path, target);
+    if (!start) {
+        return r;
+    }
+    wmemcpy(temporary, target, start);
+    HANDLE handle = mpq_filesystem__temporary(&r, temporary, start, target[start]);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return r;
+    }
+    BY_HANDLE_FILE_INFORMATION stage;
+    if (!mpq_filesystem__inspect(&r, handle, &stage) ||
+        (stage.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        if (!r.primary.operation) {
+            mpq_filesystem__record_error(&r, "ordinary file required", MPQ_FS_POLICY, EINVAL);
+        }
+        mpq_filesystem__release_handle(&r, handle);
+        r.residue = MPQ_FS_UNCERTAIN;
+        return r;
+    }
+
+    /* NTFS tunneling can expose the empty sibling under the intended leaf. */
+    enum mpq_filesystem_lookup guard = mpq_filesystem__lookup(&r, target, &stage);
+    if (guard != MPQ_FS_ABSENT) {
+        if (guard == MPQ_FS_OCCUPIED || guard == MPQ_FS_SELF_ALIAS) {
+            const char *op =
+                guard == MPQ_FS_OCCUPIED ? "destination exists" : "destination aliases temporary";
+            mpq_filesystem__record_error(&r, op, MPQ_FS_POLICY, EEXIST);
+        }
+        mpq_filesystem__release_handle(&r, handle);
+    } else {
+        FILE *stream = mpq_filesystem__stream(&r, handle);
+        if (stream) {
+            mpq_filesystem__finish_output(&r, stream, writer, context, MPQ_FS_RESOLVED);
+        }
+    }
+    if (r.phase == MPQ_FS_CLOSED) {
+        if (MoveFileExW(temporary, target, 0)) {
+            r.phase = MPQ_FS_PUBLISHED;
+            r.residue = MPQ_FS_NONE;
+            return r;
+        }
+        mpq_filesystem__record_error(&r, "publish", MPQ_FS_WIN32, GetLastError());
+    }
+    mpq_filesystem__discard(&r, temporary, target, &stage, guard);
     return r;
 }
 

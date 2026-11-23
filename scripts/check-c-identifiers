@@ -32,7 +32,12 @@ search_c_sources()
 }
 
 printf 'Checking C identifier casing...\n'
-if search_c_sources '\b[a-z][a-z0-9_]*[A-Z][A-Za-z0-9_]*\b'; then
+# Exclude only the Windows SDK fields used by the filesystem implementation.
+# Check the rest of each line, including any project-defined identifiers.
+readonly mixed_case='\b[a-z][a-z0-9_]*[A-Z][A-Za-z0-9_]*\b'
+if search_c_sources "${mixed_case}" |
+	sed -E '/^src\/mpq-filesystem\.c:/s/(->|\.)(dwFileAttributes|dwVolumeSerialNumber|nFileIndexHigh|nFileIndexLow|cFileName)([^[:alnum:]_]|$)/ \3/g' |
+	grep -E "${mixed_case}"; then
 	printf 'Camel-case C identifiers found.\n' >&2
 	status=1
 fi

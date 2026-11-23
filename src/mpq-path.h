@@ -20,7 +20,11 @@
 #ifndef MPQ_PATH_H
 #define MPQ_PATH_H
 
+#include <stdbool.h>
 #include <stddef.h>
+
+/* Test a bounded component for a reserved DOS device stem. */
+bool mpq_path__device(const unsigned char *part, size_t length);
 
 enum mpq_path_status
 {

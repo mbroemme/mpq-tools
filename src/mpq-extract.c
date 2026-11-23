@@ -851,6 +851,13 @@ mpq_extract__fs_error(
         fprintf(
             stderr, ": %s: %s (errno %" PRIu32 ")\n", op, strerror((int)error.code), error.code
         );
+    } else if (error.domain == MPQ_FS_WIN32) {
+        fprintf(stderr, ": %s (Win32 %" PRIu32 ")\n", error.operation, error.code);
+    } else if (error.domain == MPQ_FS_CRT) {
+        fprintf(
+            stderr, ": %s: %s (CRT errno %" PRIu32 ")\n", error.operation,
+            strerror((int)error.code), error.code
+        );
     } else if (error.domain == MPQ_FS_WRITER) {
         fprintf(stderr, ": %s (writer %" PRIu32 ")\n", error.operation, error.code);
     } else {
