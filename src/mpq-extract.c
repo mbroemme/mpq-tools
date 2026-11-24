@@ -919,7 +919,7 @@ mpq_extract__resolved_file(
     );
     if (ok) {
         mpq_filesystem_result_s r =
-            mpq_filesystem__publish(root, row->path, mpq_extract__writer, &writer);
+            mpq_filesystem__publish_resolved(root, row->path, mpq_extract__writer, &writer);
         if (r.phase == MPQ_FS_PUBLISHED && !quiet) {
             fputs("Extracted: ", stdout);
             mpq_cli__print_escaped(row->path);
@@ -991,10 +991,6 @@ mpq_extract__run(const char *program, const mpq_cli_request_s *request)
 {
     const char *path = request->archives[0];
     mpq_cli_context_s context = { program, request->command, path, NULL, request->preserve_paths };
-    if (request->preserve_paths && !mpq_filesystem__resolved_available()) {
-        mpq_cli__error(&context, "resolved extraction unavailable in this build");
-        return MPQ_CLI_FAILURE;
-    }
     if (request->verbose) {
         mpq_cli__error_prefix(&context);
         fprintf(

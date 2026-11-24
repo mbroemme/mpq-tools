@@ -44,27 +44,10 @@
 #endif
 #include <windows.h>
 #else
-
-/* POSIX descriptor close and temporary path removal. */
-#include <unistd.h>
-#endif
-
-/* Headers required for resolved extraction on Linux. */
-#ifdef __linux__
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
-
-/* Availability is a build property independent of the destination. */
-bool
-mpq_filesystem__resolved_available(void)
-{
-#if defined(__linux__) || defined(_WIN32)
-    return true;
-#else
-    return false;
-#endif
-}
 
 /* Save failure at the call site before any cleanup can disturb its domain. */
 static void
@@ -325,7 +308,7 @@ mpq_filesystem__publish_generated(
     return r;
 }
 
-#ifdef __linux__
+#ifndef _WIN32
 
 struct mpq_filesystem_root
 {
@@ -511,7 +494,7 @@ mpq_filesystem__temporary(mpq_filesystem_result_s *r, int parent, const char *le
 
 /* Recheck the planned path before traversal. A successful link survives cleanup errors. */
 mpq_filesystem_result_s
-mpq_filesystem__publish(
+mpq_filesystem__publish_resolved(
     const mpq_filesystem_root_s *root, char *path, mpq_filesystem_writer writer, void *context
 )
 {
@@ -546,7 +529,7 @@ mpq_filesystem__publish(
     return r;
 }
 
-#elif defined(_WIN32)
+#else
 
 /* The trusted tree stays stable. A checked spelling does not anchor later opens. */
 struct mpq_filesystem_root
@@ -972,7 +955,7 @@ mpq_filesystem__walk(
 
 /* Only a complete, closed stream can be published, without replacing an occupant. */
 mpq_filesystem_result_s
-mpq_filesystem__publish(
+mpq_filesystem__publish_resolved(
     const mpq_filesystem_root_s *root, char *path, mpq_filesystem_writer writer, void *context
 )
 {
@@ -1028,42 +1011,6 @@ mpq_filesystem__publish(
     }
     mpq_filesystem__discard(&r, temporary, target, &stage, guard);
     return r;
-}
-
-#else
-
-/* No root or temporary can be acquired without the resolved backend. */
-static const mpq_filesystem_result_s mpq_filesystem__unavailable = {
-    .primary = { "resolved extraction unavailable", MPQ_FS_POLICY, ENOSYS }
-};
-
-/* Leave the caller without an owner even if the output slot was populated. */
-mpq_filesystem_result_s
-mpq_filesystem__open(const char *path, mpq_filesystem_root_s **result)
-{
-    (void)path;
-    *result = NULL;
-    return mpq_filesystem__unavailable;
-}
-
-/* Refuse before borrowing the output writer or consuming its context. */
-mpq_filesystem_result_s
-mpq_filesystem__publish(
-    const mpq_filesystem_root_s *root, char *path, mpq_filesystem_writer writer, void *context
-)
-{
-    (void)root;
-    (void)path;
-    (void)writer;
-    (void)context;
-    return mpq_filesystem__unavailable;
-}
-
-/* Only the empty owner can be released on this build. */
-mpq_filesystem_error_s
-mpq_filesystem__close(mpq_filesystem_root_s *root)
-{
-    return root ? mpq_filesystem__unavailable.primary : (mpq_filesystem_error_s){ 0 };
 }
 
 #endif

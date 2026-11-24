@@ -99,7 +99,7 @@ mpq_help__extract(const char *program)
         "      --listfile PATH  Supply names for decryption and path resolution.\n"
         "                       Repeat to supply multiple listfiles.\n"
         "      --preserve-paths Use resolved member paths without replacing\n"
-        "                       existing entries. Not available in every build.\n"
+        "                       existing entries.\n"
         "  -C, --directory DIR  Extract into an existing directory.\n"
         "                       Requires --preserve-paths.\n"
         "  -q, --quiet          Suppress successful extraction notices\n",

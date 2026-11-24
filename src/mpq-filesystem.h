@@ -81,9 +81,6 @@ typedef struct
  */
 typedef int (*mpq_filesystem_writer)(FILE *stream, void *context);
 
-/* Report command availability. Opening a root still requires runtime checks. */
-bool mpq_filesystem__resolved_available(void);
-
 /*
  * Borrow Unix path bytes or strict UTF-8 on Windows. The caller must keep
  * the local tree, working directory and mount topology stable.
@@ -107,7 +104,7 @@ mpq_filesystem_result_s mpq_filesystem__publish_generated(
  * Traversal restores each separator before cleanup, writer entry or return.
  * The plan retains ownership. Never pass raw archive or request storage.
  */
-mpq_filesystem_result_s mpq_filesystem__publish(
+mpq_filesystem_result_s mpq_filesystem__publish_resolved(
     const mpq_filesystem_root_s *root, char *path, mpq_filesystem_writer writer, void *context
 );
 
