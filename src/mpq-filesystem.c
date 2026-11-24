@@ -337,7 +337,7 @@ static int
 mpq_filesystem__directory(mpq_filesystem_result_s *r, int parent, const char *name, bool create)
 {
     const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-    int fd = parent == AT_FDCWD ? open(name, flags) : openat(parent, name, flags);
+    int fd = openat(parent, name, flags);
     if (fd < 0 && create && errno == ENOENT) {
         if (mkdirat(parent, name, 0700) < 0 && errno != EEXIST) {
             mpq_filesystem__record_error(r, "create directory", MPQ_FS_POSIX, errno);
