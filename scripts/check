@@ -17,8 +17,8 @@
 
 set -euo pipefail
 
-readonly project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "${project_root}"
+script_dir="$(dirname -- "${BASH_SOURCE[0]}")"
+CDPATH='' cd -- "${script_dir}/.."
 
 clang_format="${CLANG_FORMAT:-}"
 if [[ -z "${clang_format}" ]]; then
@@ -72,6 +72,12 @@ printf 'Checking tracked text whitespace...\n'
 if git grep -nI '[[:blank:]]$' -- .; then
 	printf 'Trailing whitespace found.\n' >&2
 	exit 1
+else
+	result=$?
+	if ((result != 1)); then
+		printf 'Tracked whitespace search failed (git grep status %d).\n' "${result}" >&2
+		exit 2
+	fi
 fi
 
 printf 'Checking private native filename namespace...\n'

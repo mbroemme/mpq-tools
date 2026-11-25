@@ -17,8 +17,8 @@
 
 set -euo pipefail
 
-readonly project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "${project_root}"
+script_dir="$(dirname -- "${BASH_SOURCE[0]}")"
+CDPATH='' cd -- "${script_dir}/.."
 
 status=0
 
@@ -40,12 +40,25 @@ if search_c_sources "${mixed_case}" |
 	grep -E "${mixed_case}"; then
 	printf 'Camel-case C identifiers found.\n' >&2
 	status=1
+else
+	# A final grep status of 1 can mask an earlier failure even with pipefail.
+	stages=("${PIPESTATUS[@]}")
+	if ((stages[0] > 1 || stages[1] != 0 || stages[2] > 1)); then
+		printf 'C identifier casing check failed (search %d, sed %d, grep %d).\n' "${stages[@]}" >&2
+		exit 2
+	fi
 fi
 
 printf 'Checking opaque generated identifier suffixes...\n'
 if search_c_sources '\b[A-Za-z_][A-Za-z0-9_]*_[0-9A-Fa-f]{6,}\b'; then
 	printf 'Opaque hexadecimal C identifiers found.\n' >&2
 	status=1
+else
+	result=$?
+	if ((result != 1)); then
+		printf 'Opaque identifier search failed (status %d).\n' "${result}" >&2
+		exit 2
+	fi
 fi
 
 exit "${status}"
