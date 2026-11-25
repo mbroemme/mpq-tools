@@ -223,10 +223,9 @@ candidate the original error stands; a failed recovery ends extraction.
 .TP
 .B \-\-preserve\-paths
 Use resolved member paths without replacing existing entries.
-This mode is available on Linux and Windows.
 .B mpq
 does not filter destinations by filesystem type.
-Linux requires hard links to publish completed files.
+On Unix-like systems, the destination must support hard links.
 An unsupported operation can fail
 after earlier files have been published.
 .IP ""
@@ -277,7 +276,7 @@ requires the equals-separated form.
 The extraction directory itself cannot be a symbolic link.
 Choose a trusted path to it. Intermediate links in that path are followed.
 Below it, extraction creates missing directories and refuses to follow
-symbolic links. Linux mounts, including bind mounts, can direct files
+symbolic links. Mounts, including Linux bind mounts, can direct files
 to another directory or storage volume. On Windows, the extraction
 directory and member directories cannot be junctions or other reparse
 points.
@@ -335,12 +334,12 @@ All requested work succeeded, including delivery of requested help or
 version output.
 .TP
 .B 1
-An operation, resource, or required output failed, including an
-out-of-range member index or unavailable resolved-path extraction.
+An operation, resource, or required output failed. Examples include an
+out-of-range member index or an existing destination in resolved mode.
 .TP
 .B 2
 Invalid invocation, including a malformed member index.
-.SH EXAMPLE
+.SH EXAMPLES
 .nf
 # Show information about an archive
 $ mpq info archive.mpq
