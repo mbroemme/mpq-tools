@@ -26,6 +26,10 @@ status=0
 for source in "$@"; do
 	if ! awk '
 		FNR == 1 {
+			if ($0 != "/*") {
+				printf "%s:1: missing initial file header\n", FILENAME
+				failed = 1
+			}
 			previous = ""
 			in_block = 0
 			opener_line = 0
@@ -33,6 +37,14 @@ for source in "$@"; do
 		{
 			line = $0
 			if (in_block) {
+				if (opener_line == 1 && line != " */" && line != " *") {
+					if (line !~ /^ \*  [^[:space:]]/ || line ~ /[[:space:]]$/) {
+						printf "%s:%d: invalid file header spacing\n", FILENAME, FNR
+						failed = 1
+					} else {
+						header_text = 1
+					}
+				}
 				if (line ~ /^[[:space:]]*\*\/[[:space:]]*$/) {
 					in_block = 0
 				} else if (line ~ /\*\//) {
@@ -70,7 +82,13 @@ for source in "$@"; do
 				printf "%s:%d: multiline block comment closer must be on its own line\n", FILENAME, opener_line
 				failed = 1
 			}
-			exit failed
+			if (!header_text && !failed) {
+				printf "%s:1: missing file header text\n", FILENAME
+				failed = 1
+			}
+			if (failed) {
+				exit 1
+			}
 		}
 	' "${source}"; then
 		status=1
