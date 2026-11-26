@@ -93,7 +93,7 @@ printf 'Checking shell scripts...\n'
 check_shell_scripts
 
 printf 'Checking tracked text whitespace...\n'
-if checked_git_grep -nI '[[:blank:]]$' -- .; then
+if checked_git_grep -nGI '[[:blank:]]$' -- .; then
 	printf 'Trailing whitespace found.\n' >&2
 	exit 1
 else
@@ -140,14 +140,21 @@ for source in src/*.c src/*.h; do
 done
 
 printf 'Checking C formatting...\n'
-mapfile -t sources < <(
-	git ls-files 'src/*.c' 'src/*.h' |
-	while IFS= read -r source; do
-		if [[ -f "${source}" ]]; then
-			printf '%s\n' "${source}"
-		fi
-	done
+sources=()
+while IFS= read -r -d '' source; do
+	if [[ -f "${source}" ]]; then
+		sources+=("${source}")
+	fi
+done < <(
+	result=0
+	git ls-files -z -- 'src/*.c' 'src/*.h' || result=$?
+	# Terminate even a partial path. The final read leaves the status at EOF.
+	printf '\0%d' "${result}"
 )
+if [[ "${source}" != 0 ]]; then
+	printf 'Source enumeration failed (git ls-files status %s).\n' "${source:-unknown}" >&2
+	exit 2
+fi
 if ((${#sources[@]} == 0)); then
 	printf 'No C sources found.\n' >&2
 	exit 1
