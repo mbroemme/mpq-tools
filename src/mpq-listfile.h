@@ -26,6 +26,10 @@
 
 #include <libmpq/mpq.h>
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
 typedef struct mpq_listfile mpq_listfile_s;
 
 /* For an ordinary-only match, only identity.file_number identifies the member. */

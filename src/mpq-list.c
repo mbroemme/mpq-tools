@@ -21,6 +21,7 @@
 
 #include "config.h"
 
+#include "mpq-cli.h"
 #include "mpq-extract.h"
 #include "mpq-info.h"
 #include "mpq-list.h"
@@ -29,6 +30,7 @@
 #include <libmpq/mpq.h>
 
 #include <inttypes.h>
+#include <stdbool.h>
 #include <stdio.h>
 
 /* One row of validated public metadata, collected without reading its payload. */

@@ -21,7 +21,10 @@
 
 #include "config.h"
 
+#include "mpq-cli.h"
 #include "mpq-listfile.h"
+
+#include <libmpq/mpq.h>
 
 #include <errno.h>
 #include <inttypes.h>

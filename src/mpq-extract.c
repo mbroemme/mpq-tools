@@ -22,6 +22,7 @@
 
 #include "config.h"
 
+#include "mpq-cli.h"
 #include "mpq-extract.h"
 #include "mpq-filesystem.h"
 #include "mpq-listfile.h"
