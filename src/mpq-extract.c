@@ -36,6 +36,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define MPQ_EXTRACT_BUFFER_SIZE (64u * 1024u)
+
 /*
  * Format the index with a minimum of six decimal digits in caller storage.
  * Listing and extraction share this spelling for display and publication.

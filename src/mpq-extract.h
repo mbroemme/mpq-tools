@@ -31,7 +31,6 @@
 
 /* A generated member name holds ten decimal digits plus its affixes and NUL. */
 #define MPQ_GENERATED_FILENAME_SIZE sizeof("file4294967295.bin")
-#define MPQ_EXTRACT_BUFFER_SIZE (64u * 1024u)
 
 /* Borrow a validated single-archive request through publication and cleanup. */
 enum mpq_cli_status mpq_extract__run(const char *program, const mpq_cli_request_s *request);
