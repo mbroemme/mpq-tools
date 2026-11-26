@@ -22,10 +22,10 @@
 
 #include "mpq-info.h"
 
+#include <libmpq/mpq.h>
+
 #include <inttypes.h>
 #include <stdio.h>
-
-#include <libmpq/mpq.h>
 
 /*
  * Format savings for validated packed and unpacked totals in caller storage.

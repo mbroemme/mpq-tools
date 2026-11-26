@@ -21,9 +21,9 @@
 #ifndef MPQ_INFO_H
 #define MPQ_INFO_H
 
-#include <libmpq/mpq.h>
-
 #include "mpq-cli.h"
+
+#include <libmpq/mpq.h>
 
 /* Sign, up to 21 digits for a percentage, decimal places, percent and NUL. */
 #define MPQ_INFO_SAVINGS_SIZE 32u

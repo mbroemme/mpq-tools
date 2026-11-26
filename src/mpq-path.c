@@ -17,12 +17,12 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "mpq-path.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-
-#include "mpq-path.h"
 
 /* Convert only the ASCII letters needed for device and drive comparisons. */
 static unsigned char

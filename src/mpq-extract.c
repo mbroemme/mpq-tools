@@ -23,18 +23,17 @@
 #include "config.h"
 
 #include "mpq-extract.h"
+#include "mpq-filesystem.h"
+#include "mpq-listfile.h"
+#include "mpq-path.h"
+
+#include <libmpq/mpq.h>
 
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#include <libmpq/mpq.h>
-
-#include "mpq-filesystem.h"
-#include "mpq-listfile.h"
-#include "mpq-path.h"
 
 /*
  * Format the index with a minimum of six decimal digits in caller storage.

@@ -22,9 +22,9 @@
 #ifndef MPQ_LISTFILE_H
 #define MPQ_LISTFILE_H
 
-#include <libmpq/mpq.h>
-
 #include "mpq-cli.h"
+
+#include <libmpq/mpq.h>
 
 typedef struct mpq_listfile mpq_listfile_s;
 

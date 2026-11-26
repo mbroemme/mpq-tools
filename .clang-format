@@ -64,8 +64,18 @@ BreakBeforeCloseBracketFunction: true
 Cpp11BracedListStyle: false
 
 # Include formatting
-# Preserve separate include blocks, but still allow sorting within each block.
+# Keep the following groups separated by blank lines:
+#   1. Generated configuration header.
+#   2. Private project headers.
+#   3. Public library headers.
+#   4. Standard C and system headers.
+#   5. Platform-specific headers.
+#
+# Required feature definitions and header dependencies take precedence.
 IncludeBlocks: Preserve
+SortIncludes:
+  Enabled: true
+  IgnoreCase: false
 
 # Standalone comment spacing
 # clang-format cannot require an empty line before standalone comments or

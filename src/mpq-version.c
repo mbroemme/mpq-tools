@@ -19,9 +19,9 @@
 
 #include "mpq-version.h"
 
-#include <stdio.h>
-
 #include <libmpq/mpq.h>
+
+#include <stdio.h>
 
 /*
  * Write configured app version, linked libmpq version and existing notice to stdout. CLI

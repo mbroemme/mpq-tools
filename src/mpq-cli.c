@@ -16,6 +16,13 @@
  */
 
 #include "mpq-cli.h"
+#include "mpq-extract.h"
+#include "mpq-help.h"
+#include "mpq-info.h"
+#include "mpq-list.h"
+#include "mpq-version.h"
+
+#include <libmpq/mpq.h>
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -28,14 +35,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #endif
-
-#include <libmpq/mpq.h>
-
-#include "mpq-extract.h"
-#include "mpq-help.h"
-#include "mpq-info.h"
-#include "mpq-list.h"
-#include "mpq-version.h"
 
 typedef enum mpq_cli_status (*mpq_cli_handler)(
     const char *program, const mpq_cli_request_s *request
