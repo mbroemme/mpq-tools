@@ -124,6 +124,11 @@ The final line may omit a delimiter. Empty lines are ignored and embedded
 NUL bytes are rejected. External listfiles strip an initial UTF-8 BOM and
 reject UTF-16 BOMs. Other filename bytes, including whitespace, case,
 separators and semicolons, are preserved.
+.IP ""
+Use the filename encoding expected by the archive.
+.B mpq
+does not convert filename candidates or validate them as UTF-8.
+Names that look identical may fail to match if encoded differently.
 .PP
 The archive's exact neutral
 .B (listfile)

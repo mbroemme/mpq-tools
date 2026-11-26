@@ -334,6 +334,10 @@ packed and unpacked sizes, savings, flags and filename. The summary shows
 how many members were listed and how many names were resolved. Repeated
 selections count each time.
 
+External listfiles must use the filename encoding expected by the archive.
+An initial UTF-8 byte order mark (BOM) is ignored.
+UTF-16 listfiles are unsupported.
+
 Use one filename per line in each external listfile. Repeat
 `--listfile PATH` to search files in order before the archive's neutral
 `(listfile)`. The first matching candidate appears in the `Filename`
