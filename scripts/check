@@ -65,11 +65,35 @@ check_shell_scripts()
 	shellcheck -S error autogen.sh "${shell_scripts[@]}"
 )
 
+# Git can report unreadable files while returning a normal match status.
+checked_git_grep()
+{
+	local diagnostics result=0
+
+	# FD 3 keeps matches on stdout. A marker preserves trailing newlines.
+	diagnostics=$(
+		git grep "$@" 2>&1 >&3 || result=$?
+		printf .
+		exit "${result}"
+	) || result=$?
+	diagnostics=${diagnostics%.}
+
+	if [[ -n "${diagnostics}" ]]; then
+		printf '%s' "${diagnostics}" >&2
+		[[ "${diagnostics}" == *$'\n' ]] || printf '\n' >&2
+		if ((result <= 1)); then
+			printf 'Cannot verify search completeness.\n' >&2
+			exit 2
+		fi
+	fi
+	return "${result}"
+} 3>&1
+
 printf 'Checking shell scripts...\n'
 check_shell_scripts
 
 printf 'Checking tracked text whitespace...\n'
-if git grep -nI '[[:blank:]]$' -- .; then
+if checked_git_grep -nI '[[:blank:]]$' -- .; then
 	printf 'Trailing whitespace found.\n' >&2
 	exit 1
 else
@@ -83,7 +107,7 @@ fi
 printf 'Checking documentation punctuation...\n'
 punctuation_error=0
 # Match UTF-8 bytes even when Bash runs in the C locale.
-if git grep -nF -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' -- '*.md' ':(glob)docs/man[0-9]/*.[0-9]'; then
+if checked_git_grep -nF -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' -- '*.md' ':(glob)docs/man[0-9]/*.[0-9]'; then
 	punctuation_error=1
 else
 	result=$?
@@ -92,7 +116,7 @@ else
 		exit 2
 	fi
 fi
-if git grep -nF -e '\(en' -e '\(em' -- ':(glob)docs/man[0-9]/*.[0-9]'; then
+if checked_git_grep -nF -e '\(en' -e '\(em' -- ':(glob)docs/man[0-9]/*.[0-9]'; then
 	punctuation_error=1
 else
 	result=$?
