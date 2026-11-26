@@ -80,6 +80,32 @@ else
 	fi
 fi
 
+printf 'Checking documentation punctuation...\n'
+punctuation_error=0
+# Match UTF-8 bytes even when Bash runs in the C locale.
+if git grep -nF -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' -- '*.md' ':(glob)docs/man[0-9]/*.[0-9]'; then
+	punctuation_error=1
+else
+	result=$?
+	if ((result != 1)); then
+		printf 'Documentation punctuation search failed (git grep status %d).\n' "${result}" >&2
+		exit 2
+	fi
+fi
+if git grep -nF -e '\(en' -e '\(em' -- ':(glob)docs/man[0-9]/*.[0-9]'; then
+	punctuation_error=1
+else
+	result=$?
+	if ((result != 1)); then
+		printf 'Manpage punctuation search failed (git grep status %d).\n' "${result}" >&2
+		exit 2
+	fi
+fi
+if ((punctuation_error)); then
+	printf 'Documentation uses an en dash or em dash.\n' >&2
+	exit 1
+fi
+
 printf 'Checking private native filename namespace...\n'
 for source in src/*.c src/*.h; do
 	[[ -f "${source}" ]] || continue
