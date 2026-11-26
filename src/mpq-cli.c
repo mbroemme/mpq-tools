@@ -202,6 +202,19 @@ mpq_cli__convert(const char *program, wchar_t *const argv[], mpq_cli_request_s *
 typedef char mpq_cli_char;
 #endif
 
+/* Borrow the label until the caller frees storage, which is NULL on Unix. */
+static const char *
+mpq_cli__label(const mpq_cli_char *text, char **storage)
+{
+#ifdef _WIN32
+    *storage = text ? mpq_cli__display(text) : NULL;
+    return *storage;
+#else
+    *storage = NULL;
+    return text;
+#endif
+}
+
 /* Record one original value per consumed token. Unix already supplies bytes. */
 static void
 mpq_cli__operand(
@@ -348,17 +361,12 @@ mpq_cli__usage_error(
         name = "";
     }
     fprintf(stderr, "%s%s%s: %s", program, separator, name, message);
-    if (token != NULL) {
-#ifdef _WIN32
-        char *label = mpq_cli__display(token);
-        if (label != NULL) {
-            fprintf(stderr, " '%s'", label);
-            free(label);
-        }
-#else
-        fprintf(stderr, " '%s'", token);
-#endif
+    char *storage;
+    const char *label = mpq_cli__label(token, &storage);
+    if (label != NULL) {
+        fprintf(stderr, " '%s'", label);
     }
+    free(storage);
     fprintf(
         stderr,
         "\n"
@@ -824,12 +832,11 @@ main(int argc, char **argv)
 #endif
 {
     const mpq_cli_char *name = mpq_cli__program_name(argc > 0 ? argv[0] : NULL);
-#ifdef _WIN32
-    char *display = name ? mpq_cli__display(name) : NULL;
-    const char *program = display ? display : "mpq";
-#else
-    const char *program = name ? name : "mpq";
-#endif
+    char *storage;
+    const char *program = mpq_cli__label(name, &storage);
+    if (program == NULL) {
+        program = "mpq";
+    }
     mpq_cli_request_s request;
 
     /* Build the request before any archive or listfile can be opened. */
@@ -858,8 +865,6 @@ main(int argc, char **argv)
         }
     }
     mpq_cli__clear(&request);
-#ifdef _WIN32
-    free(display);
-#endif
+    free(storage);
     return result;
 }
