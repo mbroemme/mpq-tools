@@ -6,8 +6,13 @@ AC_CANONICAL_HOST
 
 # initialize autoconf and automake system.
 AM_INIT_AUTOMAKE([foreign])
-AM_CONDITIONAL([MINGW], [case "$host_os" in mingw*) true ;; *) false ;; esac])
 AC_CONFIG_HEADERS([config.h])
+
+# Select the wide console startup code for MinGW-w64.
+AS_CASE([$host_os],
+	[mingw*], [mingw=yes],
+	[mingw=no])
+AM_CONDITIONAL([MINGW], [test "x$mingw" = "xyes"])
 
 # Check for the required build tools.
 AC_USE_SYSTEM_EXTENSIONS
