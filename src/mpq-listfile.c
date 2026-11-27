@@ -238,11 +238,11 @@ mpq_listfile__record(
     if (identity.file_number >= input->members) {
         return mpq_listfile__application_error(input, "resolved member index is out of range");
     }
-    if (mapping->match_count == mapping->match_capacity) {
+    if (mapping->match_count >= mapping->match_capacity) {
         size_t capacity = mpq_listfile__capacity(
             mapping->match_capacity, mapping->match_count + 1, sizeof(*mapping->matches)
         );
-        if (capacity == 0) {
+        if (capacity <= mapping->match_count) {
             return mpq_listfile__application_error(input, "too many resolved member identities");
         }
         mpq_listfile_row_s *matches = realloc(mapping->matches, capacity * sizeof(*matches));
