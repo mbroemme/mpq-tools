@@ -75,7 +75,6 @@ enum mpq_extract_transfer
     MPQ_EXTRACT_COMPLETE,
     MPQ_EXTRACT_READ_ERROR,
     MPQ_EXTRACT_INVALID_COUNT,
-    MPQ_EXTRACT_SIZE_EXCEEDED,
     MPQ_EXTRACT_PREMATURE_EOF,
     MPQ_EXTRACT_WRITE_ERROR
 };
@@ -106,11 +105,8 @@ mpq_extract__copy_stream(mpq_stream_s *reader, FILE *fp, uint8_t *buffer, libmpq
         }
 
         /* A positive short read is valid. Require explicit EOF at the expected total. */
-        if (transferred < 0 || transferred > request) {
+        if (transferred < 0 || transferred > request || transferred > size - total) {
             return (mpq_extract_payload_result_s){ .transfer = MPQ_EXTRACT_INVALID_COUNT };
-        }
-        if (transferred > size - total) {
-            return (mpq_extract_payload_result_s){ .transfer = MPQ_EXTRACT_SIZE_EXCEEDED };
         }
         if (transferred == 0) {
             if (total != size) {
@@ -141,19 +137,20 @@ mpq_extract__write_payload(mpq_extract_payload_s *payload, FILE *fp)
     return result;
 }
 
-/* Generated extraction reports the first payload failure using its temporary filename. */
-static bool
-mpq_extract__payload_ok(
+/* Report the first payload failure for generated or resolved extraction. */
+static void
+mpq_extract__payload_error(
     const mpq_cli_context_s *context, const char *temp_name, mpq_extract_payload_result_s result
 )
 {
     switch (result.transfer) {
     case MPQ_EXTRACT_COMPLETE:
-        return mpq_cli__library_ok(context, "close member stream", result.close_status);
+        mpq_cli__library_ok(context, "close member stream", result.close_status);
+        break;
     case MPQ_EXTRACT_READ_ERROR:
-        return mpq_cli__library_ok(context, "read member stream", result.read_status);
+        mpq_cli__library_ok(context, "read member stream", result.read_status);
+        break;
     case MPQ_EXTRACT_INVALID_COUNT:
-    case MPQ_EXTRACT_SIZE_EXCEEDED:
         mpq_cli__error(context, "invalid member stream transfer count");
         break;
     case MPQ_EXTRACT_PREMATURE_EOF:
@@ -163,7 +160,6 @@ mpq_extract__payload_ok(
         mpq_extract__output_error(context, temp_name, "write temporary output", result.write_errno);
         break;
     }
-    return false;
 }
 
 /*
@@ -625,7 +621,7 @@ mpq_extract__generated_error(
 {
     mpq_filesystem_error_s error = r->primary;
     if (error.domain == MPQ_FS_WRITER) {
-        mpq_extract__payload_ok(context, r->temporary, writer->result);
+        mpq_extract__payload_error(context, r->temporary, writer->result);
     } else if (error.domain == MPQ_FS_WIN32) {
         mpq_cli__error_prefix(context);
         fprintf(
@@ -836,7 +832,7 @@ mpq_extract__fs_error(
                 result.write_errno ? strerror(result.write_errno) : "I/O error", result.write_errno
             );
         } else {
-            mpq_extract__payload_ok(context, path, result);
+            mpq_extract__payload_error(context, path, result);
         }
         if (result.transfer != MPQ_EXTRACT_COMPLETE && result.close_status) {
             mpq_cli__library_ok(context, "close member stream", result.close_status);
