@@ -199,7 +199,7 @@ mpq_extract__resolve(
             return false;
         }
         if (ordinal == 0) {
-            *match = (mpq_listfile_match_s){ name, identity, true };
+            *match = (mpq_listfile_match_s){ .name = name, .identity = identity };
         } else if (!ambiguous && identity.file_number != match->identity.file_number) {
             other = identity.file_number;
             ambiguous = true;
@@ -475,9 +475,10 @@ mpq_extract__destination(
     }
 
     char generated[MPQ_GENERATED_FILENAME_SIZE];
-    mpq_listfile_match_s preferred;
-    const char *name =
-        mpq_listfile__preferred(map, row->index, &preferred) ? preferred.name : row->named.name;
+    const char *name = mpq_listfile__preferred(map, row->index);
+    if (name == NULL) {
+        name = row->named.name;
+    }
     if (name == NULL && !mpq_extract__file_name(row->index, generated, sizeof(generated))) {
         return MPQ_EXTRACT_PLAN_SIZE;
     }

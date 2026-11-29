@@ -690,17 +690,12 @@ mpq_listfile__open(
     return true;
 }
 
-/*
- * Find the first match for a numeric member in the finalized mapping.
- * Copy its identity and borrow the cache-owned spelling until the map is closed.
- */
-static bool
-mpq_listfile__find(
-    const mpq_listfile_s *mapping, uint32_t index, bool exact_only, mpq_listfile_match_s *match
-)
+/* Borrow the first eligible row from the finalized mapping. */
+static const mpq_listfile_row_s *
+mpq_listfile__find(const mpq_listfile_s *mapping, uint32_t index, bool exact_only)
 {
     if (mapping == NULL) {
-        return false;
+        return NULL;
     }
 
     /* Lower bound finds the earliest match in the original resource order. */
@@ -718,18 +713,18 @@ mpq_listfile__find(
          ++low) {
         const mpq_listfile_row_s *row = &mapping->matches[low];
         if (!exact_only || row->exact) {
-            *match = (mpq_listfile_match_s){ row->name, row->identity, row->exact };
-            return true;
+            return row;
         }
     }
-    return false;
+    return NULL;
 }
 
 /* Return the earliest display candidate, including an ordinary-only match. */
-bool
-mpq_listfile__preferred(const mpq_listfile_s *mapping, uint32_t index, mpq_listfile_match_s *match)
+const char *
+mpq_listfile__preferred(const mpq_listfile_s *mapping, uint32_t index)
 {
-    return mpq_listfile__find(mapping, index, false, match);
+    const mpq_listfile_row_s *row = mpq_listfile__find(mapping, index, false);
+    return row != NULL ? row->name : NULL;
 }
 
 /* Skip ordinary-only rows when a reader needs a tuple it can revalidate. */
@@ -738,5 +733,10 @@ mpq_listfile__preferred_exact(
     const mpq_listfile_s *mapping, uint32_t index, mpq_listfile_match_s *match
 )
 {
-    return mpq_listfile__find(mapping, index, true, match);
+    const mpq_listfile_row_s *row = mpq_listfile__find(mapping, index, true);
+    if (row == NULL) {
+        return false;
+    }
+    *match = (mpq_listfile_match_s){ .name = row->name, .identity = row->identity };
+    return true;
 }

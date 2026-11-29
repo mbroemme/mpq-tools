@@ -32,12 +32,11 @@
 
 typedef struct mpq_listfile mpq_listfile_s;
 
-/* For an ordinary-only match, only identity.file_number identifies the member. */
+/* Borrow the spelling from the map or selector and copy the exact identity. */
 typedef struct mpq_listfile_match
 {
     const char *name;
     mpq_file_identity_s identity;
-    bool exact;
 } mpq_listfile_match_s;
 
 /*
@@ -49,14 +48,13 @@ bool mpq_listfile__open(
     uint32_t members, const char *const *paths, size_t count
 );
 
-/*
- * On a hit, fill match with identity metadata and raw spelling borrowed until the map is closed.
- * On a miss, including a NULL map, leave match untouched and return false.
- */
-bool
-mpq_listfile__preferred(const mpq_listfile_s *mapping, uint32_t index, mpq_listfile_match_s *match);
+/* Borrow the earliest spelling until map close. Return NULL on a miss or absent map. */
+const char *mpq_listfile__preferred(const mpq_listfile_s *mapping, uint32_t index);
 
-/* Borrow the earliest exact candidate on the same terms as preferred; recheck before opening. */
+/*
+ * Borrow the earliest exact spelling until map close and copy its identity.
+ * Return false without changing match on a miss or absent map. Recheck before opening.
+ */
 bool mpq_listfile__preferred_exact(
     const mpq_listfile_s *mapping, uint32_t index, mpq_listfile_match_s *match
 );

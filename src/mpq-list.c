@@ -186,10 +186,9 @@ mpq_list__list_members(
         }
 
         /* Determine resolution from the mapping, even if its spelling matches the fallback. */
-        mpq_listfile_match_s match;
-        bool resolved = mpq_listfile__preferred(names, index, &match);
+        const char *name = mpq_listfile__preferred(names, index);
         char fallback[MPQ_GENERATED_FILENAME_SIZE];
-        if (!resolved && !mpq_extract__file_name(index, fallback, sizeof(fallback))) {
+        if (name == NULL && !mpq_extract__file_name(index, fallback, sizeof(fallback))) {
             mpq_cli__error(&context, "cannot generate member filename");
             return false;
         }
@@ -197,11 +196,11 @@ mpq_list__list_members(
         if (i == 0) {
             mpq_list__print_header(context.archive, version, count);
         }
-        mpq_list__print_member(index, &member, resolved ? match.name : fallback);
+        mpq_list__print_member(index, &member, name != NULL ? name : fallback);
 
         /* The counters never exceed selections. Both byte additions were checked above. */
         totals->listed = i + 1;
-        if (resolved) {
+        if (name != NULL) {
             totals->resolved++;
         }
         totals->sizes.packed += member.sizes.packed;
