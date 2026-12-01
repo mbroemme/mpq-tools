@@ -47,7 +47,7 @@ illumos and Windows.
 ## Requirements
 
 Install the development files for [libmpq](https://github.com/mbroemme/libmpq)
-0.9.0 or later. CI uses commit `2ff8f71f8c193dfeea8b414f3e787696ca6d855b`.
+0.9.0 or later.
 
 ## Building
 
@@ -243,7 +243,7 @@ $env:PATH = "$libmpq\bin;$env:PATH"
 .\install-msvc\bin\mpq.exe --version
 ```
 
-[libmpq MSVC build instructions]: https://github.com/mbroemme/libmpq/blob/2ff8f71f8c193dfeea8b414f3e787696ca6d855b/README.md#msvc-cmake
+[libmpq MSVC build instructions]: https://github.com/mbroemme/libmpq#msvc-cmake
 
 #### MinGW-w64 (Autotools)
 
