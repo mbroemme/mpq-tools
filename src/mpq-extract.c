@@ -909,7 +909,7 @@ mpq_extract__resolved_file(
             mpq_filesystem__publish_resolved(root, row->path, mpq_extract__writer, &writer);
         if (r.phase == MPQ_FS_PUBLISHED && !quiet) {
             fputs("Extracted: ", stdout);
-            mpq_cli__print_escaped(row->path);
+            mpq_cli__write_escaped(stdout, row->path);
             fputc('\n', stdout);
         }
         ok = mpq_extract__fs_result(&context, row->path, &r, &writer);

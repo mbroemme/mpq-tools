@@ -108,7 +108,7 @@ mpq_info__archive_info(
         putchar('\n');
     }
     fputs("Archive: ", stdout);
-    mpq_cli__print_escaped(context->archive);
+    mpq_cli__write_escaped(stdout, context->archive);
     printf(
         " (%zu/%zu)\n"
         "Format: MPQ v%" PRIu32 ", offset %" PRId64 " bytes, %" PRIu32 " members\n"

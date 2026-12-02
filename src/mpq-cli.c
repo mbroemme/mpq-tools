@@ -792,13 +792,6 @@ mpq_cli__write_escaped(FILE *output, const char *label)
     }
 }
 
-/* Write one label on stdout, leaving its suffix and final flush to the caller. */
-void
-mpq_cli__print_escaped(const char *label)
-{
-    mpq_cli__write_escaped(stdout, label);
-}
-
 /* Keep candidate bytes out of the diagnostic syntax and leave room for the reason. */
 void
 mpq_cli__name_error_prefix(const mpq_cli_context_s *context, const char *name)

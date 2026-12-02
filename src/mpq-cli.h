@@ -116,7 +116,4 @@ bool mpq_cli__library_ok(const mpq_cli_context_s *context, const char *operation
 /* Escape one borrowed path for presentation on the chosen stream. */
 void mpq_cli__write_escaped(FILE *output, const char *label);
 
-/* Write one borrowed display label to stdout without a trailing newline. */
-void mpq_cli__print_escaped(const char *label);
-
 #endif

@@ -121,7 +121,7 @@ static void
 mpq_list__print_header(const char *path, uint32_t version, uint32_t count)
 {
     fputs("Archive: ", stdout);
-    mpq_cli__print_escaped(path);
+    mpq_cli__write_escaped(stdout, path);
     printf(
         "\n"
         "Format: MPQ v%" PRIu32 "\n"
@@ -146,7 +146,7 @@ mpq_list__print_member(uint32_t index, const mpq_list_member_s *member, const ch
         "%5" PRIu32 " %10" PRId64 " %10" PRId64 " %12" PRId64 " %10s %-8s ", index, member->offset,
         member->sizes.packed, member->sizes.unpacked, savings, flags
     );
-    mpq_cli__print_escaped(filename);
+    mpq_cli__write_escaped(stdout, filename);
     putchar('\n');
 }
 
