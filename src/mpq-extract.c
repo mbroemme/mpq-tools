@@ -288,12 +288,12 @@ enum mpq_extract_plan_status
     MPQ_EXTRACT_ANCESTOR
 };
 
-/* Positions are zero-based. Collision paths transfer here before partial plan cleanup. */
+/* Positions are zero-based. Borrow collision paths until plan cleanup. */
 typedef struct
 {
     size_t position;
     uint32_t index;
-    char *path;
+    const char *path;
 } mpq_extract_witness_s;
 
 typedef struct
@@ -313,15 +313,6 @@ mpq_extract__discard_plan(mpq_extract_plan_s *plan)
     }
     free(plan->rows);
     *plan = (mpq_extract_plan_s){ 0 };
-}
-
-/* Release retained collision witnesses after their diagnostic has been consumed. */
-static void
-mpq_extract__discard_problem(mpq_extract_problem_s *problem)
-{
-    free(problem->first.path);
-    free(problem->second.path);
-    *problem = (mpq_extract_problem_s){ 0 };
 }
 
 /* Paths are validated ASCII. Rank path end first, then component end, then bytes. */
@@ -402,7 +393,7 @@ mpq_extract__conflict(const char *left, const char *right)
 
 /* Sort ordinals only. Equal component prefixes occupy contiguous ranges. */
 static enum mpq_extract_plan_status
-mpq_extract__collisions(mpq_extract_plan_s *plan, mpq_extract_problem_s *problem)
+mpq_extract__collisions(const mpq_extract_plan_s *plan, mpq_extract_problem_s *problem)
 {
     size_t n = plan->count;
     if (n < 2) {
@@ -431,13 +422,12 @@ mpq_extract__collisions(mpq_extract_plan_s *plan, mpq_extract_problem_s *problem
     for (size_t i = 1; i < n; ++i) {
         size_t a = order[i - 1];
         size_t b = order[i];
-        mpq_extract_destination_s *left = &plan->rows[a];
-        mpq_extract_destination_s *right = &plan->rows[b];
+        const mpq_extract_destination_s *left = &plan->rows[a];
+        const mpq_extract_destination_s *right = &plan->rows[b];
         status = mpq_extract__conflict(left->path, right->path);
         if (status != MPQ_EXTRACT_PLAN_OK) {
             problem->first = (mpq_extract_witness_s){ a, left->index, left->path };
             problem->second = (mpq_extract_witness_s){ b, right->index, right->path };
-            left->path = right->path = NULL;
             break;
         }
     }
@@ -497,8 +487,10 @@ mpq_extract__destination(
 }
 
 /*
- * Output slots must have no outstanding owners. False leaves the plan empty.
- * Keep the request and map alive through consumption of the plan or problem.
+ * Output slots must have no outstanding owners. Both are initialized before any failure.
+ * The plan may own completed rows on failure. On either result, discard the plan after
+ * consuming any borrowed collision paths. Keep the request and map alive while using
+ * their borrowed spellings.
  */
 static bool
 mpq_extract__plan(
@@ -541,11 +533,7 @@ mpq_extract__plan(
     if (problem->status == MPQ_EXTRACT_PLAN_OK) {
         problem->status = mpq_extract__collisions(plan, problem);
     }
-    if (problem->status != MPQ_EXTRACT_PLAN_OK) {
-        mpq_extract__discard_plan(plan);
-        return false;
-    }
-    return true;
+    return problem->status == MPQ_EXTRACT_PLAN_OK;
 }
 
 /*
@@ -946,7 +934,7 @@ mpq_extract__resolved(
     mpq_extract_problem_s problem;
     if (!mpq_extract__plan(&plan, &problem, context, request, archive, count, map)) {
         mpq_extract__plan_error(context, &problem);
-        mpq_extract__discard_problem(&problem);
+        mpq_extract__discard_plan(&plan);
         return false;
     }
     const char *path = request->directory ? request->directory : ".";
@@ -977,7 +965,6 @@ mpq_extract__resolved(
         ok = false;
     }
     mpq_extract__discard_plan(&plan);
-    mpq_extract__discard_problem(&problem);
     return ok;
 }
 
