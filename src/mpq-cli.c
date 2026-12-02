@@ -325,6 +325,20 @@ mpq_cli__is_name(const mpq_cli_char *token)
     return mpq_cli__match(token, "-n", false) || mpq_cli__match(token, "--name", true);
 }
 
+/* Recognize the path preservation flag without accepting a value. */
+static bool
+mpq_cli__is_preserve_paths(const mpq_cli_char *token)
+{
+    return mpq_cli__match(token, "--preserve-paths", false);
+}
+
+/* Recognize directory spellings before consuming the destination. */
+static bool
+mpq_cli__is_directory(const mpq_cli_char *token)
+{
+    return mpq_cli__match(token, "-C", false) || mpq_cli__match(token, "--directory", true);
+}
+
 /* Accept only unsigned decimal syntax and check each digit before accumulation. */
 static bool
 mpq_cli__parse_index(const mpq_cli_char *token, uint32_t *index)
@@ -484,9 +498,8 @@ mpq_cli__parse_command(
             parsed->quiet = true;
             continue;
         }
-        bool preserve = mpq_cli__match(token, "--preserve-paths", false);
-        if (preserve || mpq_cli__match(token, "-C", false) ||
-            mpq_cli__match(token, "--directory", true)) {
+        bool preserve = mpq_cli__is_preserve_paths(token);
+        if (preserve || mpq_cli__is_directory(token)) {
             if (command != MPQ_CLI_EXTRACT) {
                 return mpq_cli__usage_error(
                     program, command, "option applies only to extract", token
@@ -681,7 +694,8 @@ mpq_cli__parse(
                 program, MPQ_CLI_NO_COMMAND, "option applies only to extract", token
             );
         } else if (mpq_cli__is_index(token) || mpq_cli__is_name(token) ||
-                   mpq_cli__is_listfile(token)) {
+                   mpq_cli__is_listfile(token) || mpq_cli__is_preserve_paths(token) ||
+                   mpq_cli__is_directory(token)) {
             return mpq_cli__usage_error(
                 program, MPQ_CLI_NO_COMMAND, "command option must follow its command", token
             );
