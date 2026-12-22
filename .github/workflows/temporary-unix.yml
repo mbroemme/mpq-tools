@@ -1,0 +1,171 @@
+name: Unix extraction validation
+on:
+  push:
+    branches:
+      - ci/unix-portability
+concurrency:
+  group: temporary-unix-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          brew install autoconf automake libtool pkgconf xz
+          echo "$(brew --prefix libtool)/libexec/gnubin" >> "$GITHUB_PATH"
+      - uses: ./portable
+      - run: |
+          test "$(uname -m)" = '${{ matrix.arch }}'
+          CC=$(xcrun --sdk macosx --find clang)
+          SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+          export CC SDKROOT
+          CPPFLAGS="-I$(brew --prefix xz)/include"
+          export CPPFLAGS
+          sh portable/run.sh
+  freebsd:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./portable
+      - uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b
+        with:
+          release: '15.1'
+          arch: x86_64
+          sync: rsync
+          copyback: 'false'
+          prepare: |
+            set -eu
+            pkg install -y gmake python3
+          run: |
+            set -eu
+            uname -a
+            test "$(uname -s)" = FreeBSD
+            test "$(uname -m)" = amd64
+            case $(uname -r) in 15.1|15.1-*) ;; *) exit 1 ;; esac
+            work=$(mktemp -d /var/tmp/mpq.XXXXXX)
+            cp inputs.tar "$work/"
+            cd "$work"
+            chown -R nobody "$work"
+            su -m nobody -c 'tar xf inputs.tar && sh portable/run.sh'
+  openbsd:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./portable
+      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3
+        with:
+          release: '8.0'
+          arch: x86_64
+          sync: rsync
+          copyback: 'false'
+          prepare: |
+            set -eu
+            pkg_add gmake bzip2 xz python%3.14
+          run: |
+            set -eu
+            uname -a
+            test "$(uname -s)" = OpenBSD
+            test "$(uname -m)" = amd64
+            case $(uname -r) in 8.0|8.0-*) ;; *) exit 1 ;; esac
+            work=$(mktemp -d /home/mpq.XXXXXX)
+            cp inputs.tar "$work/"
+            cd "$work"
+            chown -R nobody "$work"
+            su -m nobody -c 'tar xf inputs.tar && sh portable/run.sh'
+  netbsd:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./portable
+      - uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
+        with:
+          release: '11.1'
+          arch: x86_64
+          sync: tar
+          copyback: 'false'
+          prepare: |
+            set -eu
+            pkg_add gmake python313
+          run: |
+            set -eu
+            uname -a
+            test "$(uname -s)" = NetBSD
+            test "$(uname -m)" = amd64
+            case $(uname -r) in 11.1|11.1-*) ;; *) exit 1 ;; esac
+            work=$(mktemp -d /var/tmp/mpq.XXXXXX)
+            cp inputs.tar "$work/"
+            cd "$work"
+            chown -R nobody "$work"
+            su -m nobody -c 'tar xf inputs.tar && sh portable/run.sh'
+  solaris:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./portable
+      - uses: vmactions/solaris-vm@1c166978f5a2c1f87f1c9d4d8dd85ae3d1eff6f7
+        with:
+          release: '11.4-gcc-14'
+          arch: x86_64
+          sync: rsync
+          copyback: 'false'
+          prepare: |
+            set -eu
+            export PATH="/usr/bin:/usr/gnu/bin:$PATH"
+            command -v gmake || pkg install developer/build/gnu-make
+            if ! command -v python3 && ! ls /usr/bin/python3.?? >/dev/null 2>&1; then
+              pkg install runtime/python-311
+            fi
+          run: |
+            set -eu
+            uname -a
+            test "$(uname -s)" = SunOS
+            test "$(uname -m)" = i86pc
+            case $(uname -r) in 5.11|5.11-*) ;; *) exit 1 ;; esac
+            work=$(mktemp -d /var/tmp/mpq.XXXXXX)
+            cp inputs.tar "$work/"
+            cd "$work"
+            chown -R nobody "$work"
+            su nobody -c 'tar xf inputs.tar && sh portable/run.sh'
+  s390x:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./portable
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: s390x
+      - run: |
+          docker run --rm --platform linux/s390x -v "$PWD/inputs.tar:/inputs.tar:ro" \
+            debian:trixie-slim sh -ec '
+              test "$(uname -m)" = s390x
+              apt-get update
+              apt-get install -y --no-install-recommends build-essential file \
+                python3 libbz2-dev liblzma-dev zlib1g-dev
+              mkdir /work
+              cd /work
+              chown nobody /work
+              su -s /bin/sh nobody -c "tar xf /inputs.tar && sh portable/run.sh s390x"
+            '

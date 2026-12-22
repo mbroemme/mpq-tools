@@ -1,0 +1,13 @@
+name: Prepare verified Unix inputs
+description: Check the baseline and generate configure scripts on the host
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      with:
+        repository: mbroemme/libmpq
+        ref: 2ff8f71f8c193dfeea8b414f3e787696ca6d855b
+        path: library
+        persist-credentials: false
+    - shell: bash
+      run: sh portable/prepare.sh

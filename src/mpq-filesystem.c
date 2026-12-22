@@ -50,7 +50,7 @@
 #endif
 
 /* Headers required for resolved extraction on Linux. */
-#ifdef __linux__
+#ifndef _WIN32
 #include <fcntl.h>
 #include <sys/stat.h>
 #endif
@@ -59,11 +59,7 @@
 bool
 mpq_filesystem__resolved_available(void)
 {
-#if defined(__linux__) || defined(_WIN32)
     return true;
-#else
-    return false;
-#endif
 }
 
 /* Save failure at the call site before any cleanup can disturb its domain. */
@@ -325,7 +321,7 @@ mpq_filesystem__publish_generated(
     return r;
 }
 
-#ifdef __linux__
+#ifndef _WIN32
 
 struct mpq_filesystem_root
 {
